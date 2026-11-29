@@ -83,7 +83,7 @@ All 8 functions in [`supabase/config.toml`](supabase/config.toml) set `verify_jw
 ### 4.1 `search` ([`supabase/functions/search/index.ts`](supabase/functions/search/index.ts))
 - **Query (`?q=...`):** Checks `libby`, `spotify`, `mcl_BK`, `mcl_AB` in parallel (15 min cache in `source_results`).
 - **Typo Recovery:** If no strong match and `exact` is unset, runs `thunderFuzz(q)`, `resolve(q)` (OpenLibrary titles), and `resolveAuthor(q)` (OpenLibrary authors with Levenshtein distance) in parallel and retries `gather()`.
-- **Grouping & Ranking:** Merges formats by `norm(title)|surname(author)`, demotes companion/study guides, excludes Goodreads `read` items (unless `includeRead=1`), attaches OpenLibrary cover/year metadata, and falls back to `usedLinks()` if not borrowable.
+- **Grouping & Ranking:** Merges formats by `norm(title)|surname(author)`, scores relevance (exact title, same author as exact title, author token match, title phrase/token match, or cross-field title+author token match `< 4` vs. looser description/subject hits and non-exact companion/study guides `>= 4`), excludes Goodreads `read` items (unless `includeRead=1`), slices up to 10 works split into `primary` + `others` (direct) and `related`, attaches OpenLibrary cover/year metadata, and falls back to `usedLinks()` if not borrowable.
 - **Saved Searches:** Supports `?saved=1`, `?action=update`, and `?action=delete` on `saved_items`.
 
 ### 4.2 `library` ([`supabase/functions/library/index.ts`](supabase/functions/library/index.ts))

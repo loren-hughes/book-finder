@@ -37,7 +37,7 @@ Finding and borrowing a book today requires checking multiple disconnected apps 
   - Multnomah County Library BiblioCommons (`BK` print, `AB` audiobook)
   - Spotify Audiobooks (when configured)
 - **FR-4 (Typo Tolerance):** Automatically recover from title or author typos via fuzzy OverDrive matching and OpenLibrary title/author resolution, while offering a *"Search exactly what I typed"* escape hatch.
-- **FR-5 (Noise Filtering):** Exclude non-English editions and already-read books (from Goodreads `read` list), with a *"Show anyway"* option when read books are hidden.
+- **FR-5 (Noise Filtering & Related Grouping):** Exclude non-English editions and already-read books (from Goodreads `read` list), with a *"Show anyway"* option when read books are hidden. Separate direct title/author matches (`primary` and `More results for this search`) from looser description/subject/partial-keyword hits and non-exact companion guides under a **Related** heading.
 - **FR-6 (Library-First Ranking & Badges):** Group results by work and format (`Print`, `Ebook`, `Audiobook`, `Magazine`, `Video`) ranked by `Borrow now` → `Hold` → `Spotify` → `Not owned`, displaying wait days, hold counts, and inline status marks (`Read ★`, `On hold #N`, `Ready for pickup`, `In transit`, `Checked out`).
 - **FR-7 (Used & Purchase Fallback):** When no format is borrowable (`borrow_now`), display live used prices (AbeBooks, eBay, Amazon) and quick links (Kindle, Powell's, ThriftBooks, Better World Books, Biblio).
 - **FR-8 (In-Card Actions):** Allow users to expand full descriptions (`ⓘ Info`), toggle **Want to Read** (`🔖 Save`), mark **Read** (`✓ Read`), save to Multnomah **For Later**, **Place hold** (print), or **+ Save** to Spotify.

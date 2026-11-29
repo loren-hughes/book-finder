@@ -12,7 +12,7 @@ Book Finder has three deployment/sync targets: Supabase Edge Functions, Ample Co
 
 ## 1. Pre-Deploy Checks
 - If `index.html` was edited, verify inline `<script>` syntax with `node` (`new Function(...)`).
-- Update `README.md` if user-facing features or setup changed.
+- Update `README.md`, `PRD.md`, and `TECH_DESIGN.md` if user-facing features, requirements, architecture, or setup changed.
 
 ## 2. Supabase Edge Functions (when `supabase/functions/*` changed)
 - Deploy each modified function using the `supabase` MCP `deploy_edge_function` tool:
