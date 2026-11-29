@@ -120,6 +120,7 @@ const VALID_PK = new Set(["branchId", "pickupLocationId", "pickupLocation", "pic
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: H });
+  try {
   const url = new URL(req.url);
   if (!authOk(req.headers.get("x-app-key") ?? url.searchParams.get("k"))) return out({ error: "unauthorized" }, 401);
   const action = url.searchParams.get("action") ?? "account";
@@ -264,6 +265,45 @@ Deno.serve(async (req) => {
     return out({ count: items.length, items, total: total || items.length });
   }
 
+  if (action === "history") {
+    const items: { id: string; title: string; author?: string }[] = [];
+    const seen = new Set<string>();
+    const add = (id?: string, title?: string, author?: string) => {
+      if (!id || !title || seen.has(id)) return;
+      seen.add(id);
+      items.push({ id, title, author });
+    };
+    let userId = "";
+    try {
+      const rr = await page(s, "recently_returned");
+      userId = rr.st?.auth?.currentUserId ?? getAccountId(rr) ?? "";
+      const bibs = rr.st?.entities?.bibs ?? {};
+      for (const bib of Object.values(bibs) as any[]) {
+        add(bib?.id ?? bib?.briefInfo?.id, bib?.briefInfo?.title, bib?.briefInfo?.authors?.[0]);
+      }
+    } catch (_) { /* ignore if recently_returned unavailable */ }
+    if (!userId) {
+      const hp = await page(s, "holds");
+      userId = hp.st?.auth?.currentUserId ?? getAccountId(hp) ?? "";
+    }
+    if (userId) {
+      for (let pg = 1; pg <= 5; pg++) {
+        const r = await gw(s, "GET", `/libraries/multcolib/shelves/completed?userId=${encodeURIComponent(String(userId))}&limit=50&page=${pg}`);
+        if (r.status < 200 || r.status >= 300) break;
+        let j: any;
+        try { j = JSON.parse(r.body); } catch { break; }
+        const bibs = j.entities?.bibs ?? {};
+        const pageItems = Object.values(bibs) as any[];
+        for (const bib of pageItems) {
+          add(bib?.id ?? bib?.briefInfo?.id, bib?.briefInfo?.title, bib?.briefInfo?.authors?.[0]);
+        }
+        const pages = j.shelves?.completed?.pagination?.pages ?? j.shelves?.pagination?.pages;
+        if (pages ? pg >= pages : pageItems.length < 50) break;
+      }
+    }
+    return out({ count: items.length, items });
+  }
+
   if (action === "forlater_remove") {
     const id = url.searchParams.get("id") ?? "";
     const shelfItemId = url.searchParams.get("shelfItemId") ?? "";
@@ -396,4 +436,7 @@ Deno.serve(async (req) => {
     return out({ checkedOut: { total, shown: checkouts.length, summary: summary?.status, nextDue: summary?.nextDue, items: checkouts }, holds: { count: holds.length, items: holds } });
   }
   return out({ error: "unknown action" }, 400);
+  } catch (e) {
+    return out({ error: String((e as Error)?.message ?? e) }, 502);
+  }
 });

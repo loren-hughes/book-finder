@@ -114,6 +114,7 @@ sequenceDiagram
 | `forlater` | `POST /libraries/multcolib/shelves/` | Adds `metadataIds: [id]` to `for_later` (resolves `id` from catalog search if only `q` is given). |
 | `forlater_list` | `GET /libraries/multcolib/shelves/for_later` | Paginates `limit=50` up to 10 pages (500 items), returning availability & copy/hold counts. |
 | `forlater_remove` | `DELETE /libraries/multcolib/shelves/for_later` | Removes by `metadataIds` / `shelfItemIds`. |
+| `history` | Scrape `/v2/recently_returned` + `GET /libraries/multcolib/shelves/completed` | Returns previously borrowed/completed items (`Borrowed before` badge on Search and *For Later* rows, cached 30 min in `bf_hist`). |
 
 ### 4.3 `ask` & `scan` ([`ask/index.ts`](supabase/functions/ask/index.ts), [`scan/index.ts`](supabase/functions/scan/index.ts))
 - Both call Google Gemini Interactions API (`v1beta/interactions`) with structured JSON output and automatic model fallback (`gemini-3.5-flash-lite` → `3.8-flash` → `3.7-flash` → `3.6-flash`) on `429`/`503`/`404`/timeout.

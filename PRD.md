@@ -58,7 +58,7 @@ Finding and borrowing a book today requires checking multiple disconnected apps 
 - **FR-17 (Fast One-Tap Actions):** Execute hold/checkout/list action buttons immediately without extra `confirm()` pop-up dialogs (except **Suspend**, which prompts for number of days).
 
 ### 3.6 Library & Reading Lists
-- **FR-18 (For Later — Library):** Sync the user's full Multnomah *For Later* shelf (paginated beyond 50 items) with live availability badges (`Available` / `Hold`) and copy/hold counts, filtering by text or *Available now only*, one-tap **Place hold** (for physical items), **Formats** lookup, **ⓘ** descriptions, and **×** remove.
+- **FR-18 (For Later — Library):** Sync the user's full Multnomah *For Later* shelf (paginated beyond 50 items) with live availability badges (`Available` / `Hold`), copy/hold counts, inline status marks (`Read ★`, `Checked out`, `On hold`, and `Borrowed before` from BiblioCommons Borrowing History / Completed shelf when available), filtering by text or *Available now only*, one-tap **Place hold** (for physical items), **Formats** lookup, **ⓘ** descriptions, and **×** remove.
 - **FR-19 (Want to Read):** Sync Goodreads `to-read` (plus in-app additions), support sorting/filtering, inline availability checks (`Check`), `✓` mark as read, and `×` remove.
 - **FR-20 (Read List):** Display Goodreads `read` + in-app marked-read books with ratings/dates, search filter, and `×` remove.
 
