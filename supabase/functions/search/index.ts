@@ -425,10 +425,12 @@ Deno.serve(async (req) => {
     const n = norm(w.title), a = norm(w.author);
     const comp = isCompanion(w.title) ? 10 : 0;
     const sameAuth = primaryAuthor && surname(w.author) === primaryAuthor;
-    if (n === qq) return (comp ? 5 : 0) + (sameAuth ? 0 : 1);
+    if (n === qq) return (comp ? 2.5 : 0) + (sameAuth ? 0 : 0.5);
     if (sameAuth) return 1 + comp;
     if (qq2.length && qq2.every((t) => a.includes(t))) return 2 + comp;
     if (n.includes(qq)) return 3 + comp;
+    if (qq2.length && qq2.every((t) => n.includes(t))) return 3.2 + comp;
+    if (qq2.length > 1 && qq2.every((t) => n.includes(t) || a.includes(t))) return 3.5 + comp;
     return 4 + comp;
   };
   const includeRead = !!url.searchParams.get("includeRead");
@@ -456,14 +458,14 @@ Deno.serve(async (req) => {
   const keys = allRanked.filter(({ key }) => {
     if (!includeRead && isRead(map.get(key)!)) { skippedRead++; return false; }
     return true;
-  }).slice(0, 8);
+  }).slice(0, 10);
 
-  const works = await Promise.all(keys.map(async ({ key }) => {
+  const works = await Promise.all(keys.map(async ({ key, s }) => {
     const w = map.get(key)!;
-    for (const s of spo) {
-      const titleMatch = norm(s.title).includes(norm(w.title)) || norm(w.title).includes(norm(s.title));
-      const authorMatch = !s.author || !w.author || surname(s.author) === surname(w.author);
-      if (titleMatch && authorMatch) w.formats.push(s);
+    for (const sp of spo) {
+      const titleMatch = norm(sp.title).includes(norm(w.title)) || norm(w.title).includes(norm(sp.title));
+      const authorMatch = !sp.author || !w.author || surname(sp.author) === surname(w.author);
+      if (titleMatch && authorMatch) w.formats.push(sp);
     }
     const rank = (r: R) => r.source === "spotify" ? 2 : r.available ? 0 : r.owned ? 1 : 3;
     const formats = w.formats
@@ -477,10 +479,12 @@ Deno.serve(async (req) => {
     const year = meta.year ?? (years.length ? Math.min(...years) : undefined);
     const series = formats.find((f) => f.series)?.series;
     const description = formats.find((f) => f.description)?.description;
-    return { title: w.title, author: w.author, year, series, cover, description, status, formats, used: borrowable ? null : usedLinks(w.title, w.author) };
+    return { title: w.title, author: w.author, year, series, cover, description, status, formats, used: borrowable ? null : usedLinks(w.title, w.author), _s: s };
   }));
 
-  const primary = works[0] ?? null;
+  const direct = works.filter((w) => w._s < 4).map(({ _s, ...w }) => w);
+  const related = works.filter((w) => w._s >= 4).map(({ _s, ...w }) => w);
+  const primary = direct[0] ?? null;
   const status = primary?.status ?? "buy_used";
   const best = primary ? { title: primary.title, author: primary.author, cover: primary.cover, status, top: primary.formats[0] ?? null } : null;
   const used = primary ? primary.used : usedLinks(corrected?.to ?? q, corrected?.author);
@@ -489,5 +493,5 @@ Deno.serve(async (req) => {
   if (ex) await sb.from("saved_items").update({ status: ex.status === "got_it" ? "got_it" : status, best, updated_at: now }).eq("id", ex.id);
   else await sb.from("saved_items").insert({ query: q, query_norm: qn, status, best });
 
-  return out({ query: q, corrected, status, primary, others: works.slice(1), used, errors, skippedRead, saved: true });
+  return out({ query: q, corrected, status, primary, others: direct.slice(1), related, used, errors, skippedRead, saved: true });
 });
