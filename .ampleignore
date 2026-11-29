@@ -1,0 +1,4 @@
+goodreads_library_export.csv
+*.csv
+*.md
+supabase
