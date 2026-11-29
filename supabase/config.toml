@@ -24,6 +24,3 @@ verify_jwt = false
 
 [functions.ask]
 verify_jwt = false
-
-[functions.libby]
-verify_jwt = false

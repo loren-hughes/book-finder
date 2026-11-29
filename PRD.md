@@ -20,7 +20,7 @@ Finding and borrowing a book today requires checking multiple disconnected apps 
 - **Core Goals:**
   1. **Single-search clarity:** Answer *"Can I borrow this right now, and in what format?"* in one search.
   2. **Frictionless hold & checkout management:** Place, suspend/resume, and cancel holds, renew checkouts, and return ebooks early without navigating the full library website.
-  3. **Shelf, tag & list integration:** Turn *For Later*, Libby tags, *Want to Read*, screenshots, and plain-English prompts into actionable borrow/hold decisions.
+  3. **Shelf & list integration:** Turn *For Later*, *Want to Read*, screenshots, and plain-English prompts into actionable borrow/hold decisions.
   4. **Zero-clutter buying fallback:** Show live used prices and purchase links only when no format is immediately borrowable.
 
 ---
@@ -40,7 +40,7 @@ Finding and borrowing a book today requires checking multiple disconnected apps 
 - **FR-5 (Noise Filtering):** Exclude non-English editions and already-read books (from Goodreads `read` list), with a *"Show anyway"* option when read books are hidden.
 - **FR-6 (Library-First Ranking & Badges):** Group results by work and format (`Print`, `Ebook`, `Audiobook`, `Magazine`, `Video`) ranked by `Borrow now` → `Hold` → `Spotify` → `Not owned`, displaying wait days, hold counts, and inline status marks (`Read ★`, `On hold #N`, `Ready for pickup`, `In transit`, `Checked out`).
 - **FR-7 (Used & Purchase Fallback):** When no format is borrowable (`borrow_now`), display live used prices (AbeBooks, eBay, Amazon) and quick links (Kindle, Powell's, ThriftBooks, Better World Books, Biblio).
-- **FR-8 (In-Card Actions):** Allow users to expand full descriptions (`ⓘ Info`), toggle **Want to Read** (`🔖 Save`), mark **Read** (`✓ Read`), save to Multnomah **For Later**, view/edit **Libby Tags** (`🏷️`), **Place hold** (print), or **+ Save** to Spotify.
+- **FR-8 (In-Card Actions):** Allow users to expand full descriptions (`ⓘ Info`), toggle **Want to Read** (`🔖 Save`), mark **Read** (`✓ Read`), save to Multnomah **For Later**, **Place hold** (print), or **+ Save** to Spotify.
 
 ### 3.3 Screenshot Scanner & AI Book Assistant
 - **FR-9 (Screenshot Scanner):** Support uploading, pasting (`Cmd+V`), or drag-and-dropping up to 6 screenshots to extract book titles & authors via Gemini Vision and check availability for each detected book.
@@ -62,24 +62,18 @@ Finding and borrowing a book today requires checking multiple disconnected apps 
 - **FR-19 (Want to Read):** Sync Goodreads `to-read` (plus in-app additions), support sorting/filtering, inline availability checks (`Check`), `✓` mark as read, and `×` remove.
 - **FR-20 (Read List):** Display Goodreads `read` + in-app marked-read books with ratings/dates, search filter, and `×` remove.
 
-### 3.7 Libby Tags Integration
-- **FR-21 (Device Pairing):** Link the user's Libby account via a one-time 8-digit device setup code flow (*Libby Menu → Copy To Another Device*, with `link_code` fallback and optional `LIBBY_IDENTITY_TOKEN` secret), storing credentials server-side.
-- **FR-22 (Libby Tags View):** Provide a dedicated **Libby Tags** view (`#tags`) displaying all custom tags and smart tags (`🔔 Notify Me`, `🧾 Borrowed`, `🍰 Sampled`), with search/sort controls, an *Available now only* toggle, and inline **Formats** lookup (full library + used-book pricing).
-- **FR-23 (Tag & Book Management):** Allow creating new custom tags, renaming/editing custom tags, deleting custom tags, and removing individual books from tags directly within the **Libby Tags** view.
-- **FR-24 (Inline Tag Badges & Picker):** Display existing Libby tag badges and a one-tap `🏷️` tag picker on book cards across Search, Recommendations, Ask Book Assistant, For Later, Want to Read, and Screenshot Scanner so users can view, add, or remove tags on any book in context.
-
-### 3.8 Appearance & Input Ergonomics
-- **FR-25 (Appearance Controls):** Provide a top-bar `Aa` appearance menu allowing users to choose **Auto (System)**, **Light**, or **Dark** mode (`bf_theme` in `localStorage`) and scale typography across 5 steps (`Small` to `XXL`, `bf_fs` in `localStorage`) without flash of unstyled theme on load or iOS Safari input auto-zoom.
-- **FR-26 (Auto-Erase Search on Re-Focus):** Automatically clear the input field when the user clicks or taps back into the main search bar (`#q`) or Ask Book Assistant (`#askq`) after submitting a search, while preserving unsubmitted draft text.
+### 3.7 Appearance & Input Ergonomics
+- **FR-21 (Appearance Controls):** Provide a top-bar `Aa` appearance menu allowing users to choose **Auto (System)**, **Light**, or **Dark** mode (`bf_theme` in `localStorage`) and scale typography across 5 steps (`Small` to `XXL`, `bf_fs` in `localStorage`) without flash of unstyled theme on load or iOS Safari input auto-zoom.
+- **FR-22 (Auto-Erase Search on Re-Focus):** Automatically clear the input field when the user clicks or taps back into the main search bar (`#q`) or Ask Book Assistant (`#askq`) after submitting a search, while preserving unsubmitted draft text.
 
 ---
 
 ## 4. Non-Functional Requirements
 
 - **NFR-1 (Mobile-First UX & Accessibility):** Single-column responsive layout (`max-width: 560px`), iOS safe-area padding, configurable **Auto / Light / Dark** themes (`bf_theme`), 5-step `rem`-based text scaling (`bf_fs`, keeping form inputs `≥16px` to prevent iOS focus zoom), and wrapped action buttons for narrow screens.
-- **NFR-2 (Perceived Speed):** Cache `library` (10 min), `forlater_list` (10 min), `recs` (6 hr), and `goodreads` shelves (30 min) in `localStorage` for instant render on open; cache external API results and the 5-minute Libby tag index (`libby_tags_cache`) in Postgres (`source_results`).
+- **NFR-2 (Perceived Speed):** Cache `library` (10 min), `forlater_list` (10 min), `recs` (6 hr), and `goodreads` shelves (30 min) in `localStorage` for instant render on open; cache external API results in Postgres (`source_results`).
 - **NFR-3 (BiblioCommons Session Safety):** Serialize cold-start `account` and `forlater_list` syncs in the browser to avoid concurrent BiblioCommons logins and card-lockout risk.
-- **NFR-4 (Privacy & Forkability):** Keep all credentials and linked OAuth/device tokens in Supabase secrets or RLS-protected server tables, and ignore personal exports (`goodreads_library_export.csv`, `Book Finder Handoff.md`) in `.gitignore`.
+- **NFR-4 (Privacy & Forkability):** Keep all credentials and linked OAuth tokens in Supabase secrets or RLS-protected server tables, and ignore personal exports (`goodreads_library_export.csv`, `Book Finder Handoff.md`) in `.gitignore`.
 
 ---
 

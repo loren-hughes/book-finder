@@ -10,7 +10,6 @@ A **library-first** book discovery, availability, and hold-management web app bu
 - **Personalized Recommendations (`recs`)**: Generates picks from your 4–5★ Goodreads books, library holds, background saved searches, and checkouts (with an **Exclude checkouts** toggle), checked against both Libby and Multnomah print.
 - **My Library (`library`)**: Syncs your checkouts and holds (with **Book / Ebook / Audiobook** labels and estimated hold wait times), lets you **Place**, **Suspend/Resume**, and **Cancel** print & digital holds with a **Pickup branch** selector, **Renew** checkouts, **Return** digital checkouts early, and toggle magazine issues.
 - **For Later (Library) (`library`)**: Syncs your full Multnomah County Library *For Later* shelf (paginated past 50 items) with live availability status and copy/hold counts, one-tap **Place hold** for print items, **Formats** lookup (Libby, Spotify, used prices), **ⓘ** descriptions, and **×** remove.
-- **Libby Tags (`libby`)**: Pairs once via Libby's 8-digit device setup code (*Menu → Copy To Another Device*) to sync all custom and smart tags (`🔔 Notify Me`, `🧾 Borrowed`, `🍰 Sampled`). Includes a dedicated **Libby Tags** view to filter/sort tagged books, filter by *Available now only*, check full library/used formats, create/rename/edit/delete custom tags, and remove books from tags—plus inline tag badges and a one-tap `🏷️` tag picker on book cards across Search, Recommendations, Ask Assistant, For Later, Want to Read, and Screenshot Scanner.
 - **Goodreads Lists (`goodreads`)**: Supports Goodreads RSS feeds or CSV import (`read`, `to-read`, `currently-reading`), with a **Want to Read** tab (full multi-source availability check per book) and an in-app **Read** list (`✓ Read` / `×`).
 - **Spotify Audiobooks (`spotify`)**: Optional OAuth flow to save audiobooks directly to your Spotify library.
 - **Appearance Controls (`Aa`)**: Top-bar appearance menu to switch between **Auto (System)**, **Light**, and **Dark** themes and adjust `rem`-based text size across 5 steps (`Small` to `XXL`) without iOS input auto-zoom or theme flash on load.
@@ -31,7 +30,7 @@ supabase link --project-ref YOUR_PROJECT_REF
 supabase functions deploy --use-api
 ```
 
-[`supabase/config.toml`](supabase/config.toml) sets `verify_jwt = false` for all 9 functions because they authenticate requests using `APP_ACCESS_KEY`.
+[`supabase/config.toml`](supabase/config.toml) sets `verify_jwt = false` for all 8 functions because they authenticate requests using `APP_ACCESS_KEY`.
 
 ### 3. Add Supabase Edge Function Secrets
 In **Supabase Dashboard → Edge Functions → Secrets** (or `supabase secrets set`), add:
@@ -43,7 +42,6 @@ In **Supabase Dashboard → Edge Functions → Secrets** (or `supabase secrets s
 | `LIBRARY_PIN` | **Yes** | Your library PIN |
 | `GEMINI_API_KEY` | Optional | Enables **📷 Screenshot Scanner** (`scan`) and **Ask Book Assistant** (`ask`) |
 | `GOODREADS_RSS_URL` | Optional | Private Goodreads RSS link (or import your Goodreads CSV via `POST /goodreads`) |
-| `LIBBY_IDENTITY_TOKEN` | Optional | Fallback Libby bearer token if not pairing in-app via 8-digit setup code (*Menu → Copy To Another Device*) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Optional | Spotify Developer App credentials for audiobook search & `+ Save` |
 | `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` | Optional | eBay Developer App credentials for live used book prices via eBay Browse API |
 | `APP_URL` | Optional | Your hosted frontend URL (used by Spotify OAuth & `scan` redirects) |
