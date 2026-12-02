@@ -112,7 +112,19 @@ function fmtKind(format?: string, mat?: string) {
 function getAccountId(hp: { st: any; html: string }) {
   const accs = Object.values(hp.st?.entities?.accounts ?? {}) as any[];
   if (accs[0]?.id != null) return accs[0].id;
-  return hp.html.match(/"accountId":"(\d+)"/)?.[1] ?? hp.st?.auth?.currentUserId;
+  if (hp.st?.auth?.currentAccountId != null) return hp.st.auth.currentAccountId;
+  return hp.html.match(/"accountId"\s*:\s*"?(\d+)"?/)?.[1] ?? hp.st?.auth?.currentUserId;
+}
+
+async function getHoldsPageWithAccount(s: Session) {
+  let hp = await page(s, "holds");
+  if (getAccountId(hp)) return hp;
+  await new Promise((r) => setTimeout(r, 400));
+  hp = await page(s, "holds");
+  if (getAccountId(hp)) return hp;
+  const co = await page(s, "checkedout");
+  if (getAccountId(co)) return co;
+  return hp;
 }
 
 const DUMMY = "S152C0000000";
@@ -132,7 +144,7 @@ Deno.serve(async (req) => {
     const id = url.searchParams.get("id") ?? "";
     if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "bad id" }, 400);
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const tally = new Map<string, number>();
@@ -172,7 +184,7 @@ Deno.serve(async (req) => {
     const holdsId = url.searchParams.get("holdsId") ?? "";
     if (!/^S\d+C\d+$/.test(id) || !holdsId) return out({ error: "id and holdsId required" }, 400);
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const payload = { accountId, metadataIds: [id], holdIds: [holdsId] };
@@ -209,7 +221,7 @@ Deno.serve(async (req) => {
       if (!id && ids.length) id = ids[0];
     }
     if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah record" }, 404);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const userId = hp.st?.auth?.currentUserId ?? getAccountId(hp);
     if (!userId) return out({ error: "no user id" }, 502);
     const payload = { metadataIds: [id], shelfName: "for_later", userId };
@@ -218,7 +230,7 @@ Deno.serve(async (req) => {
   }
 
   if (action === "forlater_list") {
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const userId = hp.st?.auth?.currentUserId ?? getAccountId(hp);
     if (!userId) return out({ error: "no user id" }, 502);
     const items: any[] = [];
@@ -283,7 +295,7 @@ Deno.serve(async (req) => {
       }
     } catch (_) { /* ignore if recently_returned unavailable */ }
     if (!userId) {
-      const hp = await page(s, "holds");
+      const hp = await getHoldsPageWithAccount(s);
       userId = hp.st?.auth?.currentUserId ?? getAccountId(hp) ?? "";
     }
     if (userId) {
@@ -308,7 +320,7 @@ Deno.serve(async (req) => {
     const id = url.searchParams.get("id") ?? "";
     const shelfItemId = url.searchParams.get("shelfItemId") ?? "";
     if (!/^S\d+C\d+$/.test(id) && !shelfItemId) return out({ error: "id or shelfItemId required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const userId = hp.st?.auth?.currentUserId ?? getAccountId(hp);
     if (!userId) return out({ error: "no user id" }, 502);
     const payload: any = { userId };
@@ -323,7 +335,7 @@ Deno.serve(async (req) => {
     const checkoutId = url.searchParams.get("checkoutId") ?? "";
     if (!/^S\d+C\d+$/.test(id) || !checkoutId) return out({ error: "id and checkoutId required" }, 400);
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const r = await gw(s, "DELETE", `/libraries/multcolib/checkouts/${encodeURIComponent(checkoutId)}`, JSON.stringify({ metadataId: id, accountId }));
@@ -334,7 +346,7 @@ Deno.serve(async (req) => {
     const checkoutId = url.searchParams.get("checkoutId") ?? "";
     if (!checkoutId) return out({ error: "checkoutId required" }, 400);
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const payload = { accountId, checkoutIds: [checkoutId], renew: true };
@@ -349,7 +361,7 @@ Deno.serve(async (req) => {
     const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 365);
     if (!/^S\d+C\d+$/.test(id) || !holdsId) return out({ error: "id and holdsId required" }, 400);
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
-    const hp = await page(s, "holds");
+    const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const end = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
