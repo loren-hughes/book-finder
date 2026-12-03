@@ -137,7 +137,7 @@ async function findBiblioId(q: string, wantKind: string, digitalOnly = false): P
   };
   let html = await trySearch(wantKind === "audiobook" ? "&f_FORMAT=AB" : "");
   let st = getState(html);
-  if (!st && wantKind === "audiobook") {
+  if (wantKind === "audiobook" && !Object.keys(st?.entities?.bibs ?? {}).length) {
     html = await trySearch("");
     st = getState(html);
   }
@@ -145,10 +145,12 @@ async function findBiblioId(q: string, wantKind: string, digitalOnly = false): P
   const bibs = st?.entities?.bibs ?? {};
   for (const [bid, bib] of Object.entries(bibs) as [string, any][]) {
     const f = String(bib?.briefInfo?.format ?? "").toUpperCase();
-    const mat = String(bib?.briefInfo?.materialType ?? "").toUpperCase();
-    seen.push(`${bid}:${f}:${mat}`);
-    if (wantKind === "ebook" && (/EBOOK|E-BOOK/i.test(f) || (mat === "DIGITAL" && !/AUDIO/i.test(f)))) return { id: bid, seen };
-    if (wantKind === "audiobook" && (/EAUDIO|E-AUDIO/i.test(f) || (mat === "DIGITAL" && /AUDIO|AB/i.test(f)))) return { id: bid, seen };
+    const bibType = String(bib?.availability?.bibType ?? bib?.briefInfo?.materialType ?? "").toUpperCase();
+    const callNum = String(bib?.briefInfo?.callNumber ?? "");
+    const isDig = bibType === "DIGITAL" || /libby|overdrive/i.test(callNum);
+    seen.push(`${bid}:${f}:${bibType}`);
+    if (wantKind === "ebook" && isDig && (/EBOOK|E-BOOK/i.test(f) || !/AUDIO|AB/i.test(f))) return { id: bid, seen };
+    if (wantKind === "audiobook" && isDig && (/EAUDIO|E-AUDIO|AUDIO|AB/i.test(f) || bib?.briefInfo?.consumptionFormat === "LISTEN")) return { id: bid, seen };
   }
   const pos = new Map<string, number>();
   const ids: string[] = [];
