@@ -127,6 +127,30 @@ async function getHoldsPageWithAccount(s: Session) {
   return hp;
 }
 
+async function findBiblioId(q: string, wantKind: string, digitalOnly = false): Promise<string> {
+  const fmtParam = wantKind === "ebook" ? "&f_FORMAT=EBOOK" : wantKind === "audiobook" ? "&f_FORMAT=EAUDIOBOOK" : "";
+  const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US${fmtParam}`, {
+    headers: { "User-Agent": UA, Accept: "text/html" },
+    signal: AbortSignal.timeout(10000),
+  });
+  const html = await sr.text();
+  const pos = new Map<string, number>();
+  const ids: string[] = [];
+  const re = /\/v2\/record\/(S\d+C\d+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) if (!pos.has(m[1])) { pos.set(m[1], m.index); ids.push(m[1]); }
+  for (let n = 0; n < Math.min(ids.length, 10); n++) {
+    const start = pos.get(ids[n])!;
+    const end = n + 1 < ids.length ? pos.get(ids[n + 1])! : html.length;
+    const text = html.slice(start, end).replace(/<[^>]+>/g, "");
+    const a = text.match(/availability for (.+?), ([^,]+?),/);
+    const fmt = (a?.[2] ?? "").toLowerCase();
+    if (wantKind === "ebook" && /ebook|e-book|overdrive/i.test(fmt)) return ids[n];
+    if (wantKind === "audiobook" && (/eaudio|e-audio|downloadable.*audio|overdrive/i.test(fmt) || (!digitalOnly && /audio/i.test(fmt)))) return ids[n];
+  }
+  return ids[0] ?? "";
+}
+
 const DUMMY = "S152C0000000";
 const VALID_PK = new Set(["branchId", "pickupLocationId", "pickupLocation", "pickupBranch", "pickupLocationCode"]);
 
@@ -193,32 +217,40 @@ Deno.serve(async (req) => {
     return out({ status: r.status, body: r.body.slice(0, 1500) });
   }
 
+  if (action === "digital_borrow" || action === "digital_hold") {
+    if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
+    let id = url.searchParams.get("id") ?? "";
+    if (!id) {
+      const q = (url.searchParams.get("q") ?? "").trim();
+      const wantKind = (url.searchParams.get("kind") ?? "").toLowerCase();
+      if (!q) return out({ error: "id or q required" }, 400);
+      id = await findBiblioId(q, wantKind, true);
+    }
+    if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah digital record" }, 404);
+    const hp = await getHoldsPageWithAccount(s);
+    const accountId = getAccountId(hp);
+    if (!accountId) return out({ error: "no account id" }, 502);
+    const isBorrow = action === "digital_borrow";
+    const payload = isBorrow
+      ? { accountId, metadataId: id, materialType: "DIGITAL" }
+      : { accountId, metadataId: id, materialType: "DIGITAL", enableSingleClickHolds: false, materialParams: { errorMessageLocale: "en-US" } };
+    const r = await gw(s, "POST", isBorrow ? "/libraries/multcolib/checkouts" : "/libraries/multcolib/holds", JSON.stringify(payload));
+    await sb.from("hold_log").insert({
+      metadata_id: id,
+      request: { action, ...payload, accountId: "(hidden)" },
+      status: r.status,
+      response: r.body.slice(0, 2000),
+    });
+    return out({ status: r.status, id, body: r.body.slice(0, 1500) });
+  }
+
   if (action === "forlater") {
     let id = url.searchParams.get("id") ?? "";
     if (!id) {
       const q = (url.searchParams.get("q") ?? "").trim();
       const wantKind = (url.searchParams.get("kind") ?? "").toLowerCase();
       if (!q) return out({ error: "id or q required" }, 400);
-      const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart`, {
-        headers: { "User-Agent": UA, Accept: "text/html" },
-        signal: AbortSignal.timeout(10000),
-      });
-      const html = await sr.text();
-      const pos = new Map<string, number>();
-      const ids: string[] = [];
-      const re = /\/v2\/record\/(S\d+C\d+)/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(html))) if (!pos.has(m[1])) { pos.set(m[1], m.index); ids.push(m[1]); }
-      for (let n = 0; n < Math.min(ids.length, 10); n++) {
-        const start = pos.get(ids[n])!;
-        const end = n + 1 < ids.length ? pos.get(ids[n + 1])! : html.length;
-        const text = html.slice(start, end).replace(/<[^>]+>/g, "");
-        const a = text.match(/availability for (.+?), ([^,]+?),/);
-        const fmt = (a?.[2] ?? "").toLowerCase();
-        if (wantKind === "ebook" && /ebook|e-book|overdrive/i.test(fmt)) { id = ids[n]; break; }
-        if (wantKind === "audiobook" && /audio/i.test(fmt)) { id = ids[n]; break; }
-      }
-      if (!id && ids.length) id = ids[0];
+      id = await findBiblioId(q, wantKind, false);
     }
     if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah record" }, 404);
     const hp = await getHoldsPageWithAccount(s);

@@ -371,6 +371,14 @@ apiFetch(LIB+"?action=placehold&confirm=1&id="+id+(code?"&pickup="+E(code):"")).
 if(d.status>=200&&d.status<300){btn.textContent="Hold placed ✓";libLoad(true)}
 else{btn.disabled=false;btn.textContent="Place hold";alert("Couldn’t place the hold ("+(d.status||d.error)+"). "+String(d.body||"").slice(0,300))}
 }).catch(function(e){btn.disabled=false;btn.textContent="Place hold";var msg=String(e&&e.message||e);if(/load failed|failed to fetch|network/i.test(msg)){libLoad(true);alert("Connection interrupted while placing hold — refreshing your holds to check if it went through.")}else{alert("Couldn’t place the hold: "+msg)}})}
+function digitalAction(w,f,k,btn){
+var isBorrow=f.rank==="borrow_now",act=isBorrow?"digital_borrow":"digital_hold",orig=isBorrow?"Borrow now":"Place hold";
+btn.disabled=true;btn.textContent=isBorrow?"Borrowing… (~15s)":"Placing… (~15s)";
+var q=E((w.title+" "+(w.author||"")).trim());
+apiFetch(LIB+"?action="+act+"&confirm=1&q="+q+"&kind="+E(k||"")).then(function(r){return r.json()}).then(function(d){
+if(d.status>=200&&d.status<300){btn.textContent=isBorrow?"Borrowed ✓":"Hold placed ✓";libLoad(true)}
+else{btn.disabled=false;btn.textContent=orig;alert("Couldn’t "+(isBorrow?"borrow":"place the hold")+" ("+(d.status||d.error)+"). "+String(d.body||"").slice(0,300))}
+}).catch(function(e){btn.disabled=false;btn.textContent=orig;var msg=String(e&&e.message||e);if(/load failed|failed to fetch|network/i.test(msg)){libLoad(true);alert("Connection interrupted — refreshing your library to check if it went through.")}else{alert("Couldn’t "+(isBorrow?"borrow":"place the hold")+": "+msg)}})}
 function work(w,primary){
 var c=el("div","card");
 var hd=el("div","hd");var box=el("div","cv","📖");hd.appendChild(box);setCover(box,w);
@@ -433,7 +441,12 @@ a2.appendChild(el("small","",d.join(" · ")));
 var fr2=el("span","fr");fr2.style.flexWrap="wrap";fr2.style.justifyContent="flex-end";
 var flb2=el("button","ibtn","For later");flb2.type="button";flb2.title="Save to Multnomah For Later shelf";
 flb2.onclick=function(){saveForLaterMultco(w,f,flb2,k)};
-fr2.appendChild(flb2);fr2.appendChild(badge);row2.appendChild(a2);row2.appendChild(fr2);c.appendChild(row2)})});
+var actEl=badge;
+if(f.source==="libby"&&(f.rank==="borrow_now"||f.rank==="hold")&&(k==="Ebook"||k==="Audiobook")){
+actEl=el("button",f.rank==="borrow_now"?"b borrow_now":"hbtn",f.rank==="borrow_now"?"Borrow now":"Place hold");
+actEl.type="button";if(f.rank==="borrow_now"){actEl.style.background="none";actEl.style.cursor="pointer"}
+actEl.onclick=function(){digitalAction(w,f,k,actEl)}}
+fr2.appendChild(flb2);fr2.appendChild(actEl);row2.appendChild(a2);row2.appendChild(fr2);c.appendChild(row2)})});
 if(!hasSpotify){var sp=el("div","used chips");sp.appendChild(link("Search Spotify audiobooks","https://open.spotify.com/search/"+E((w.title+" "+(w.author||"")).trim())+"/audiobooks"));c.appendChild(sp)}
 if(w.used){
 var pb=el("div","used");c.appendChild(pb);
