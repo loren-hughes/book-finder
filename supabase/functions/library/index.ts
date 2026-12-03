@@ -128,18 +128,24 @@ async function getHoldsPageWithAccount(s: Session) {
 }
 
 async function findBiblioId(q: string, wantKind: string, digitalOnly = false): Promise<string> {
-  const fmtParam = wantKind === "ebook" ? "&f_FORMAT=EBOOK" : wantKind === "audiobook" ? "&f_FORMAT=EAUDIOBOOK" : "";
-  const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US${fmtParam}`, {
+  const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US`, {
     headers: { "User-Agent": UA, Accept: "text/html" },
     signal: AbortSignal.timeout(10000),
   });
   const html = await sr.text();
+  const st = getState(html);
+  const bibs = st?.entities?.bibs ?? {};
+  for (const [bid, bib] of Object.entries(bibs) as [string, any][]) {
+    const f = String(bib?.briefInfo?.format ?? "").toUpperCase();
+    if (wantKind === "ebook" && (f === "EBOOK" || f === "E-BOOK")) return bid;
+    if (wantKind === "audiobook" && (f === "EAUDIOBOOK" || f === "E-AUDIOBOOK")) return bid;
+  }
   const pos = new Map<string, number>();
   const ids: string[] = [];
   const re = /\/v2\/record\/(S\d+C\d+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) if (!pos.has(m[1])) { pos.set(m[1], m.index); ids.push(m[1]); }
-  for (let n = 0; n < Math.min(ids.length, 10); n++) {
+  for (let n = 0; n < Math.min(ids.length, 15); n++) {
     const start = pos.get(ids[n])!;
     const end = n + 1 < ids.length ? pos.get(ids[n + 1])! : html.length;
     const text = html.slice(start, end).replace(/<[^>]+>/g, "");
@@ -148,7 +154,7 @@ async function findBiblioId(q: string, wantKind: string, digitalOnly = false): P
     if (wantKind === "ebook" && /ebook|e-book|overdrive/i.test(fmt)) return ids[n];
     if (wantKind === "audiobook" && (/eaudio|e-audio|downloadable.*audio|overdrive/i.test(fmt) || (!digitalOnly && /audio/i.test(fmt)))) return ids[n];
   }
-  return ids[0] ?? "";
+  return digitalOnly ? "" : (ids[0] ?? "");
 }
 
 const DUMMY = "S152C0000000";
