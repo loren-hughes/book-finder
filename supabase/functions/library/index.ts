@@ -127,18 +127,28 @@ async function getHoldsPageWithAccount(s: Session) {
   return hp;
 }
 
-async function findBiblioId(q: string, wantKind: string, digitalOnly = false): Promise<string> {
-  const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US`, {
-    headers: { "User-Agent": UA, Accept: "text/html" },
-    signal: AbortSignal.timeout(10000),
-  });
-  const html = await sr.text();
-  const st = getState(html);
+async function findBiblioId(q: string, wantKind: string, digitalOnly = false): Promise<{ id: string; seen: string[] }> {
+  const trySearch = async (fmtParam: string) => {
+    const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US${fmtParam}`, {
+      headers: { "User-Agent": UA, Accept: "text/html" },
+      signal: AbortSignal.timeout(10000),
+    });
+    return await sr.text();
+  };
+  let html = await trySearch(wantKind === "audiobook" ? "&f_FORMAT=AB" : "");
+  let st = getState(html);
+  if (!st && wantKind === "audiobook") {
+    html = await trySearch("");
+    st = getState(html);
+  }
+  const seen: string[] = [];
   const bibs = st?.entities?.bibs ?? {};
   for (const [bid, bib] of Object.entries(bibs) as [string, any][]) {
     const f = String(bib?.briefInfo?.format ?? "").toUpperCase();
-    if (wantKind === "ebook" && (f === "EBOOK" || f === "E-BOOK")) return bid;
-    if (wantKind === "audiobook" && (f === "EAUDIOBOOK" || f === "E-AUDIOBOOK")) return bid;
+    const mat = String(bib?.briefInfo?.materialType ?? "").toUpperCase();
+    seen.push(`${bid}:${f}:${mat}`);
+    if (wantKind === "ebook" && (/EBOOK|E-BOOK/i.test(f) || (mat === "DIGITAL" && !/AUDIO/i.test(f)))) return { id: bid, seen };
+    if (wantKind === "audiobook" && (/EAUDIO|E-AUDIO/i.test(f) || (mat === "DIGITAL" && /AUDIO|AB/i.test(f)))) return { id: bid, seen };
   }
   const pos = new Map<string, number>();
   const ids: string[] = [];
@@ -151,10 +161,11 @@ async function findBiblioId(q: string, wantKind: string, digitalOnly = false): P
     const text = html.slice(start, end).replace(/<[^>]+>/g, "");
     const a = text.match(/availability for (.+?), ([^,]+?),/);
     const fmt = (a?.[2] ?? "").toLowerCase();
-    if (wantKind === "ebook" && /ebook|e-book|overdrive/i.test(fmt)) return ids[n];
-    if (wantKind === "audiobook" && (/eaudio|e-audio|downloadable.*audio|overdrive/i.test(fmt) || (!digitalOnly && /audio/i.test(fmt)))) return ids[n];
+    if (fmt) seen.push(`${ids[n]}:${fmt}`);
+    if (wantKind === "ebook" && /ebook|e-book|overdrive/i.test(fmt)) return { id: ids[n], seen };
+    if (wantKind === "audiobook" && (/eaudio|e-audio|downloadable|overdrive|digital/i.test(fmt) || (/audio/i.test(fmt) && /overdrive|download|online|digital/i.test(text)) || (!digitalOnly && /audio/i.test(fmt)))) return { id: ids[n], seen };
   }
-  return digitalOnly ? "" : (ids[0] ?? "");
+  return { id: digitalOnly ? "" : (ids[0] ?? ""), seen };
 }
 
 const DUMMY = "S152C0000000";
@@ -226,13 +237,15 @@ Deno.serve(async (req) => {
   if (action === "digital_borrow" || action === "digital_hold") {
     if (url.searchParams.get("confirm") !== "1") return out({ error: "confirm=1 required" }, 400);
     let id = url.searchParams.get("id") ?? "";
+    let seen: string[] = [];
     if (!id) {
       const q = (url.searchParams.get("q") ?? "").trim();
       const wantKind = (url.searchParams.get("kind") ?? "").toLowerCase();
       if (!q) return out({ error: "id or q required" }, 400);
-      id = await findBiblioId(q, wantKind, true);
+      const found = await findBiblioId(q, wantKind, true);
+      id = found.id; seen = found.seen;
     }
-    if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah digital record" }, 404);
+    if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah digital record", seen: seen.slice(0, 8) }, 404);
     const hp = await getHoldsPageWithAccount(s);
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
@@ -256,7 +269,7 @@ Deno.serve(async (req) => {
       const q = (url.searchParams.get("q") ?? "").trim();
       const wantKind = (url.searchParams.get("kind") ?? "").toLowerCase();
       if (!q) return out({ error: "id or q required" }, 400);
-      id = await findBiblioId(q, wantKind, false);
+      id = (await findBiblioId(q, wantKind, false)).id;
     }
     if (!/^S\d+C\d+$/.test(id) || id === DUMMY) return out({ error: "could not find Multnomah record" }, 404);
     const hp = await getHoldsPageWithAccount(s);
