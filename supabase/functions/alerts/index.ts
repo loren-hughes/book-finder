@@ -1,0 +1,245 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const authOk = (k: string | null) => {
+  const raw = Deno.env.get("APP_ACCESS_KEY") ?? "";
+  const keys = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  return !!k && keys.includes(k);
+};
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const H = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" };
+const UA = "Mozilla/5.0 (compatible; BookFinder/1.0)";
+const E = encodeURIComponent;
+const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: H });
+
+const norm = (s?: string) =>
+  (s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+
+const surname = (a?: string) => {
+  if (!a) return "";
+  const first = a.split(/,|&|\band\b/i)[0].trim();
+  const s = a.includes(",") ? a.split(",")[0] : first.split(/\s+/).pop()!;
+  return norm(s);
+};
+
+const sameWork = (t1?: string, a1?: string, t2?: string, a2?: string) => {
+  const x = norm(t1).replace(/^(the|a|an) /, "");
+  const y = norm(t2).replace(/^(the|a|an) /, "");
+  if (!x || !y) return false;
+  if (x !== y && !x.startsWith(y + " ") && !y.startsWith(x + " ")) return false;
+  const s1 = surname(a1), s2 = surname(a2);
+  return !s1 || !s2 || s1 === s2;
+};
+
+async function fetchAppleBooks(q: string) {
+  const r = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&limit=25`, { signal: AbortSignal.timeout(7000) });
+  if (!r.ok) return [];
+  const j = await r.json();
+  return (j.results ?? []).map((i: any) => ({
+    title: String(i.trackName ?? "").trim(),
+    author: String(i.artistName ?? "").trim(),
+    releaseDate: i.releaseDate ? String(i.releaseDate).slice(0, 10) : undefined,
+    cover: i.artworkUrl100 ? String(i.artworkUrl100).replace("100x100bb", "300x300bb") : undefined,
+    url: i.trackViewUrl,
+    multiAuthor: String(i.artistName ?? "").split(",").length > 3,
+  })).filter((x: any) => x.title);
+}
+
+async function checkLibraryFormats(title: string, author?: string) {
+  const q = `${title} ${author ?? ""}`.trim();
+  const found: any[] = [];
+  try {
+    const r = await fetch(`https://thunder.api.overdrive.com/v2/libraries/multcolib/media?query=${E(q)}&perPage=8&page=1&x-client-id=dewey`, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) {
+      const j = await r.json();
+      for (const i of j.items ?? []) {
+        if (i.isOwned && sameWork(title, author, i.title, i.firstCreatorName)) {
+          found.push({
+            source: "libby",
+            format: i.type?.name ?? "Digital",
+            available: !!i.isAvailable,
+            holds: i.holdsCount,
+            waitDays: i.isAvailable ? undefined : i.estimatedWaitDays,
+            url: `https://multcolib.overdrive.com/media/${i.id}`,
+          });
+        }
+      }
+    }
+  } catch (_) { /* ignore */ }
+  try {
+    const r = await fetch(`https://multcolib.bibliocommons.com/v2/search?query=${E(q)}&searchType=smart&locale=en-US`, {
+      headers: { "User-Agent": UA, Accept: "text/html" },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (r.ok) {
+      const html = await r.text();
+      const isoRe = /<script[^>]*data-iso-key="[^"]*"[^>]*>([\s\S]*?)<\/script>/gi;
+      let im: RegExpExecArray | null;
+      let bibs: Record<string, any> = {};
+      while ((im = isoRe.exec(html))) {
+        try { const j = JSON.parse(im[1]); if (j?.entities?.bibs) bibs = j.entities.bibs; } catch (_) { /* skip */ }
+      }
+      for (const [bid, bib] of Object.entries(bibs) as [string, any][]) {
+        const b = bib?.briefInfo;
+        const av = bib?.availability;
+        if (b?.title && sameWork(title, author, b.title, b.authors?.[0])) {
+          found.push({
+            source: "mcl",
+            format: b.format,
+            available: av?.status === "AVAILABLE" || av?.statusType === "AVAILABLE" || (av?.availableCopies ?? 0) > 0,
+            holds: av?.heldCopies,
+            url: `https://multcolib.bibliocommons.com/v2/record/${bid}`,
+          });
+        }
+      }
+    }
+  } catch (_) { /* ignore */ }
+  return found;
+}
+
+async function notifyNtfy(title: string, body: string) {
+  const topic = Deno.env.get("NTFY_TOPIC")?.trim();
+  if (!topic) return;
+  try {
+    await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers: { Title: title },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (_) { /* ignore */ }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: H });
+  const url = new URL(req.url);
+  const k = req.headers.get("x-app-key") ?? url.searchParams.get("k");
+  if (!authOk(k)) return out({ error: "unauthorized" }, 401);
+
+  const action = url.searchParams.get("action") ?? "list";
+  const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+
+  if (action === "list") {
+    const [{ data: books }, { data: authors }] = await Promise.all([
+      sb.from("watch_books").select("*").order("created_at", { ascending: false }),
+      sb.from("watch_authors").select("*").order("created_at", { ascending: false }),
+    ]);
+    return out({ books: books ?? [], authors: authors ?? [] });
+  }
+
+  if (action === "watch_book") {
+    const title = String(body.title ?? url.searchParams.get("title") ?? "").trim();
+    const author = String(body.author ?? url.searchParams.get("author") ?? "").trim();
+    const releaseDate = String(body.releaseDate ?? url.searchParams.get("releaseDate") ?? "").trim() || null;
+    const cover = String(body.cover ?? url.searchParams.get("cover") ?? "").trim() || null;
+    if (!title) return out({ error: "title required" }, 400);
+    const qn = `${norm(title)}|${surname(author)}`;
+    const { data, error } = await sb.from("watch_books").upsert({
+      title, author: author || null, query_norm: qn, release_date: releaseDate, cover, status: "watching",
+    }, { onConflict: "query_norm" }).select().single();
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true, book: data });
+  }
+
+  if (action === "unwatch_book") {
+    const id = String(body.id ?? url.searchParams.get("id") ?? "").trim();
+    if (!id) return out({ error: "id required" }, 400);
+    const { error } = await sb.from("watch_books").delete().eq("id", id);
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true });
+  }
+
+  if (action === "watch_author") {
+    const author = String(body.author ?? url.searchParams.get("author") ?? "").trim();
+    if (!author) return out({ error: "author required" }, 400);
+    const an = norm(author);
+    const sn = surname(author);
+    const items = await fetchAppleBooks(author);
+    const matching = items.filter((i: any) => !i.multiAuthor && (!sn || norm(i.author).includes(sn)));
+    const today = new Date().toISOString().slice(0, 10);
+    const upcoming = matching.filter((i: any) => i.releaseDate && i.releaseDate > today);
+    const knownTitles = [...new Set(matching.map((i: any) => norm(i.title)))];
+    const { data, error } = await sb.from("watch_authors").upsert({
+      author, author_norm: an, known_titles: knownTitles, last_checked_at: new Date().toISOString(),
+    }, { onConflict: "author_norm" }).select().single();
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true, author: data, upcoming });
+  }
+
+  if (action === "unwatch_author") {
+    const id = String(body.id ?? url.searchParams.get("id") ?? "").trim();
+    if (!id) return out({ error: "id required" }, 400);
+    const { error } = await sb.from("watch_authors").delete().eq("id", id);
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true });
+  }
+
+  if (action === "check") {
+    const [{ data: books }, { data: authors }] = await Promise.all([
+      sb.from("watch_books").select("*"),
+      sb.from("watch_authors").select("*"),
+    ]);
+    const now = new Date().toISOString();
+    const newFinds: any[] = [];
+
+    for (const b of books ?? []) {
+      if (b.status === "dismissed") continue;
+      if (b.status === "watching" || b.status === "new_release") {
+        const fmts = await checkLibraryFormats(b.title, b.author);
+        if (fmts.length > 0) {
+          await sb.from("watch_books").update({
+            status: "found", found_formats: fmts, last_checked_at: now, notified_at: now,
+          }).eq("id", b.id);
+          newFinds.push({ kind: "book_found", title: b.title, author: b.author, formats: fmts });
+        } else {
+          await sb.from("watch_books").update({ last_checked_at: now }).eq("id", b.id);
+        }
+      }
+    }
+
+    for (const a of authors ?? []) {
+      const items = await fetchAppleBooks(a.author);
+      const sn = surname(a.author);
+      const known = new Set<string>(Array.isArray(a.known_titles) ? a.known_titles : []);
+      const matching = items.filter((i: any) => !i.multiAuthor && (!sn || norm(i.author).includes(sn)));
+      for (const it of matching) {
+        const nt = norm(it.title);
+        if (!nt || known.has(nt)) continue;
+        known.add(nt);
+        const qn = `${nt}|${sn}`;
+        const fmts = await checkLibraryFormats(it.title, a.author);
+        const status = fmts.length ? "found" : "new_release";
+        await sb.from("watch_books").upsert({
+          title: it.title, author: a.author, query_norm: qn, release_date: it.releaseDate ?? null,
+          cover: it.cover ?? null, status, found_formats: fmts.length ? fmts : null,
+          last_checked_at: now, notified_at: now,
+        }, { onConflict: "query_norm" });
+        newFinds.push({ kind: "author_new_book", title: it.title, author: a.author, releaseDate: it.releaseDate, inLibrary: fmts.length > 0 });
+      }
+      await sb.from("watch_authors").update({ known_titles: [...known], last_checked_at: now }).eq("id", a.id);
+    }
+
+    if (newFinds.length) {
+      const lines = newFinds.map((f) =>
+        f.kind === "book_found"
+          ? `Now at Multnomah/Libby: ${f.title}${f.author ? ` (${f.author})` : ""}`
+          : `New book by ${f.author}: ${f.title}${f.releaseDate ? ` (releases ${f.releaseDate})` : ""}`
+      );
+      await notifyNtfy("Book Finder Alert", lines.join("\n"));
+    }
+
+    const [{ data: updatedBooks }, { data: updatedAuthors }] = await Promise.all([
+      sb.from("watch_books").select("*").order("created_at", { ascending: false }),
+      sb.from("watch_authors").select("*").order("created_at", { ascending: false }),
+    ]);
+    return out({
+      checkedBooks: (books ?? []).length,
+      checkedAuthors: (authors ?? []).length,
+      newFinds,
+      books: updatedBooks ?? [],
+      authors: updatedAuthors ?? [],
+    });
+  }
+
+  return out({ error: "unknown action" }, 400);
+});

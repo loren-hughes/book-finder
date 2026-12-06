@@ -108,6 +108,24 @@ async function spotify(q: string): Promise<R[]> {
     }));
 }
 
+async function appleBooks(q: string): Promise<R[]> {
+  const res = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&limit=20`, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) return [];
+  const j = await res.json();
+  return (j.results ?? [])
+    .filter((i: any) => i?.trackName && String(i.artistName ?? "").split(",").length <= 3)
+    .map((i: any) => ({
+      source: "apple",
+      title: String(i.trackName).trim(),
+      author: String(i.artistName ?? "").trim(),
+      url: i.trackViewUrl || "#",
+      cover: i.artworkUrl100 ? String(i.artworkUrl100).replace("100x100bb", "300x300bb") : undefined,
+      description: clean(i.description),
+      note: i.releaseDate ? String(i.releaseDate).slice(0, 10) : undefined,
+      year: i.releaseDate ? Number(String(i.releaseDate).slice(0, 4)) : undefined,
+    }));
+}
+
 async function cached(qn: string, source: string, fn: () => Promise<R[]>): Promise<R[]> {
   const { data } = await sb.from("source_results").select("data,fetched_at").eq("query_norm", qn).eq("source", source).maybeSingle();
   if (data && Date.now() - new Date(data.fetched_at).getTime() < TTL) return data.data as R[];
@@ -386,12 +404,13 @@ Deno.serve(async (req) => {
       guard(cached(n, "spotify", () => spotify(query))),
       guard(cached(n, "mcl_BK", () => mcl(query, "BK"))),
       guard(cached(n, "mcl_AB", () => mcl(query, "AB"))),
+      guard(cached(n, "apple", () => appleBooks(query))),
     ]);
   };
 
   let usedQ = q;
   let corrected: { from: string; to: string; author?: string } | null = null;
-  let [lib, spo, bk, ab] = await gather(q);
+  let [lib, spo, bk, ab, app] = await gather(q);
 
   const qt = norm(q).split(" ").filter(Boolean);
   const strong = (rs: R[]) => rs.some((r) => { const t = norm(r.title), a = norm(r.author); return qt.every((w) => t.includes(w)) || qt.every((w) => a.includes(w)); });
@@ -401,8 +420,8 @@ Deno.serve(async (req) => {
       if (!g || corrected) continue;
       const combined = g.title === g.author ? g.title : `${g.title} ${g.author}`.trim();
       for (const attempt of [...new Set([g.short, combined, g.title])]) {
-        const [l2, s2, b2, a2] = await gather(attempt);
-        if (l2.length || b2.length || a2.length) { [lib, spo, bk, ab] = [l2, s2, b2, a2]; usedQ = attempt; corrected = { from: q, to: g === f1 ? g.title : g.short, author: g.author }; break; }
+        const [l2, s2, b2, a2, ap2] = await gather(attempt);
+        if (l2.length || b2.length || a2.length || ap2.length) { [lib, spo, bk, ab, app] = [l2, s2, b2, a2, ap2]; usedQ = attempt; corrected = { from: q, to: g === f1 ? g.title : g.short, author: g.author }; break; }
       }
     }
   }
@@ -502,5 +521,21 @@ Deno.serve(async (req) => {
   if (ex) await sb.from("saved_items").update({ status: ex.status === "got_it" ? "got_it" : status, best, updated_at: now }).eq("id", ex.id);
   else await sb.from("saved_items").insert({ query: q, query_norm: qn, status, best });
 
-  return out({ query: q, corrected, status, primary, others: direct.slice(1), related, used, errors, skippedRead, saved: true });
+  const today = new Date().toISOString().slice(0, 10);
+  const ownedKeys = new Set([...lib, ...bk, ...ab].map((r) => `${coreTitle(r.title)}|${surname(r.author)}`));
+  const upcoming = app
+    .filter((r) => {
+      const k = `${coreTitle(r.title)}|${surname(r.author)}`;
+      if (ownedKeys.has(k)) return false;
+      if (!includeRead && isRead(r)) return false;
+      const n = norm(r.title), a = norm(r.author);
+      const matchesQ = qq2.every((t) => n.includes(t) || a.includes(t));
+      const isFuture = !!(r.note && r.note > today);
+      return matchesQ && (isFuture || (qq2.length && qq2.every((t) => a.includes(t))));
+    })
+    .sort((a, b) => String(b.note ?? "").localeCompare(String(a.note ?? "")))
+    .slice(0, 8)
+    .map((r) => ({ title: r.title, author: r.author, releaseDate: r.note, year: r.year, cover: r.cover, description: r.description, url: r.url }));
+
+  return out({ query: q, corrected, status, primary, others: direct.slice(1), related, upcoming, used, errors, skippedRead, saved: true });
 });
