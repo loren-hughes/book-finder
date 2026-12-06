@@ -80,7 +80,7 @@ a.b{text-decoration:none}
 </head>
 <body>
 <main>
-<div class="topbar"><h1>📚 Book Finder</h1><div class="topr"><select id="view" class="sel" aria-label="View" hidden><option value="main">Search &amp; Library</option><option value="later">For Later (Library)</option><option value="wtr">Want to Read</option><option value="read">Read</option></select><button class="ibtn" id="aabtn" type="button" title="Appearance: text size &amp; light/dark mode" aria-expanded="false">Aa</button></div></div>
+<div class="topbar"><h1>📚 Book Finder</h1><div class="topr"><select id="view" class="sel" aria-label="View" hidden><option value="main">Search &amp; Library</option><option value="later">For Later (Library)</option><option value="wtr">Want to Read</option><option value="read">Read</option><option value="alerts">Alerts</option></select><button class="ibtn" id="aabtn" type="button" title="Appearance: text size &amp; light/dark mode" aria-expanded="false">Aa</button></div></div>
 <div id="aapanel" class="card" hidden>
 <div class="aarow"><span class="mut">Theme</span><div class="seg" role="group" aria-label="Color theme"><button type="button" class="ibtn" data-theme-opt="auto">Auto</button><button type="button" class="ibtn" data-theme-opt="light">☀️ Light</button><button type="button" class="ibtn" data-theme-opt="dark">🌙 Dark</button></div></div>
 <div class="aarow" style="margin-top:8px"><span class="mut">Text size</span><div class="seg" role="group" aria-label="Text size"><button type="button" class="ibtn" id="fsdown" title="Smaller text">A−</button><button type="button" class="ibtn" id="fsreset" title="Reset to default size">Default</button><button type="button" class="ibtn" id="fsup" title="Larger text">A+</button></div></div>
@@ -125,18 +125,28 @@ a.b{text-decoration:none}
 <p class="mut" id="readstat" style="margin:0 0 10px"></p>
 <div id="readlist"></div>
 </div>
+<div id="v-alerts" hidden>
+<div class="row" style="margin-bottom:8px;align-items:center"><button class="go" id="alertcheck" type="button">Check alerts now</button><span class="mut" id="alertstat"></span></div>
+<h2>Watched Books</h2>
+<p class="mut" style="margin:0 0 8px">Upcoming or unowned books you’re watching for Multnomah / Libby availability.</p>
+<div id="alertbooks"></div>
+<h2>Followed Authors</h2>
+<p class="mut" style="margin:0 0 8px">Get alerted when these authors have a new or upcoming book announced.</p>
+<div class="row" style="margin-bottom:8px"><input id="authorq" type="search" placeholder="Author name (e.g. Cassandra Khaw)" autocomplete="off"><button class="go" id="authorbtn" type="button">Follow</button></div>
+<div id="alertauthors"></div>
+</div>
 </div>
 </main>
 <script>
 var BASE="https://yvsjixhwfjdwivhodjpv.supabase.co/functions/v1/";
-var API=BASE+"search",LIB=BASE+"library",PRICES=BASE+"prices",RECS=BASE+"recs",GR=BASE+"goodreads",SPO=BASE+"spotify",SCAN=BASE+"scan",ASK=BASE+"ask";
+var API=BASE+"search",LIB=BASE+"library",PRICES=BASE+"prices",RECS=BASE+"recs",GR=BASE+"goodreads",SPO=BASE+"spotify",SCAN=BASE+"scan",ASK=BASE+"ask",ALERTS=BASE+"alerts";
 var SRC={libby:"Libby",mcl:"Multnomah",spotify:"Spotify"};
 var LBL={borrow_now:"Borrow now",hold:"Hold",library_hold:"Hold",spotify:"Premium",buy_used:"Buy used",not_owned:"Not owned",looking:"Looking",got_it:"Got it"};
 var KINDS=["Print","Ebook","Audiobook","Magazine","Video"];
 var BRANCHES=[["GRG","Gregory Heights"],["CEN","Central"],["HWD","Hollywood"],["BMT","Belmont"],["ALB","Albina"],["CAP","Capitol Hill"],["ECL","East County"],["FRV","Fairview-Columbia"],["HGT","Holgate"],["KEN","Kenton"],["LOS","Lake Oswego"],["MID","Midland"],["NPO","North Portland"],["NRW","Northwest"],["ROC","Rockwood"],["SEL","Sellwood-Moreland"],["STJ","St. Johns"],["TRT","Troutdale"],["WOD","Woodstock"],["MAIL","Books by Mail"]];
 var FS_STEPS=[14,16,18,20,22],FS_NAMES=["Small","Default","Large","XL","XXL"];
 var E=encodeURIComponent;
-var libData=null,laterData=null,readData=null,histData=null,crData=[],wtrData=[],laterLimit=40,wtrLimit=30,readLimit=40,savedData=[],cards=[],showMags=false,lastRecs=null,spotifyOk=false;
+var libData=null,laterData=null,readData=null,histData=null,crData=[],wtrData=[],alertsData={books:[],authors:[]},laterLimit=40,wtrLimit=30,readLimit=40,savedData=[],cards=[],showMags=false,lastRecs=null,spotifyOk=false;
 var qSearched=false,askSearched=false;
 function $(i){return document.getElementById(i)}
 function el(t,c,x){var n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n}
@@ -178,18 +188,19 @@ function apiFetch(u,opts){
 opts=opts||{};var hdrs=Object.assign({"x-app-key":getKey()},opts.headers||{});
 return fetch(u,Object.assign({},opts,{headers:hdrs}))}
 function setView(v){
-if(v!=="wtr"&&v!=="read"&&v!=="later")v="main";
-$("v-main").hidden=(v!=="main");$("v-later").hidden=(v!=="later");$("v-wtr").hidden=(v!=="wtr");$("v-read").hidden=(v!=="read");
+if(v!=="wtr"&&v!=="read"&&v!=="later"&&v!=="alerts")v="main";
+$("v-main").hidden=(v!=="main");$("v-later").hidden=(v!=="later");$("v-wtr").hidden=(v!=="wtr");$("v-read").hidden=(v!=="read");$("v-alerts").hidden=(v!=="alerts");
 if($("view"))$("view").value=v;
 try{localStorage.setItem("bf_view",v)}catch(e){}
 if(location.hash!=="#"+v)try{history.replaceState(null,"","#"+v)}catch(e){}
 if(v==="later"){renderLater();if(!laterData)laterLoad(false)}
 if(v==="wtr")renderWtr();
-if(v==="read")renderRead()}
+if(v==="read")renderRead();
+if(v==="alerts")renderAlerts()}
 function savedView(){
 var h=(location.hash||"").replace(/^#/,"");
-if(h==="wtr"||h==="read"||h==="later"||h==="main")return h;
-try{var s=localStorage.getItem("bf_view");if(s==="wtr"||s==="read"||s==="later"||s==="main")return s}catch(e){}
+if(h==="wtr"||h==="read"||h==="later"||h==="alerts"||h==="main")return h;
+try{var s=localStorage.getItem("bf_view");if(s==="wtr"||s==="read"||s==="later"||s==="alerts"||s==="main")return s}catch(e){}
 return "main"}
 function checkSpotify(){
 var sp=$("spbtn");if(!sp)return;
@@ -220,7 +231,7 @@ setView("main");
 if(scanErr){$("out").textContent="";$("out").appendChild(el("p","err","Couldn’t read screenshot: "+scanErr));return}
 if(q){search(q);return}
 if(booksParam){try{var bs=JSON.parse(booksParam);if(Array.isArray(bs)&&bs.length)showScannedBooks(bs)}catch(e){}}}
-function boot(){var k=getKey();$("gate").hidden=!!k;$("app").hidden=!k;$("view").hidden=!k;if(k){try{localStorage.removeItem("bf_libby_tags")}catch(e){}setView(savedView());loadSaved();libLoad(false).then(function(){laterLoad(false)}).then(function(){histLoad()});grLoad();crLoad();wtrLoad();recsCached();checkSpotify();handleDeepLink()}}
+function boot(){var k=getKey();$("gate").hidden=!!k;$("app").hidden=!k;$("view").hidden=!k;if(k){try{localStorage.removeItem("bf_libby_tags")}catch(e){}setView(savedView());loadSaved();libLoad(false).then(function(){laterLoad(false)}).then(function(){histLoad()});grLoad();crLoad();wtrLoad();alertsLoad();recsCached();checkSpotify();handleDeepLink()}}
 function tryKey(){
 var v=$("key").value.trim();var m=$("keymsg");m.textContent="";if(!v){m.textContent="Enter your access key.";return}
 var b=$("keybtn");b.disabled=true;b.textContent="Checking…";
@@ -401,7 +412,10 @@ function toggleDesc(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);
 tt.onclick=toggleDesc;ib.onclick=toggleDesc;
 acts.appendChild(ib);acts.appendChild(sbw);acts.appendChild(rb);
 trow.appendChild(tt);trow.appendChild(acts);
-tx.appendChild(trow);tx.appendChild(el("div","by",[w.author||"Unknown author",w.year,w.series].filter(Boolean).join(" · ")));
+tx.appendChild(trow);var byRow=el("div","by");byRow.style.display="flex";byRow.style.flexWrap="wrap";byRow.style.gap="6px";byRow.style.alignItems="center";
+byRow.appendChild(document.createTextNode([w.author||"Unknown author",w.year,w.series].filter(Boolean).join(" · ")));
+if(w.author){var fa=el("button","ibtn",isAuthorWatched(w.author)?"Following ✓":"🔔 Follow author");fa.type="button";fa.style.fontSize="0.75rem";fa.style.padding="1px 7px";if(isAuthorWatched(w.author)){fa.classList.add("on");fa.disabled=true}fa.onclick=function(){watchAuthor(w.author,fa)};byRow.appendChild(fa)}
+tx.appendChild(byRow);
 var slot=el("div","marks");tx.appendChild(slot);var card={w:w,slot:slot,holdBtn:null};cards.push(card);
 hd.appendChild(tx);c.appendChild(hd);c.appendChild(ds);
 var hasSpotify=false;
@@ -462,13 +476,15 @@ var sb=el("button","lnk","Show anyway");sb.type="button";sb.onclick=function(){s
 if(d.errors&&d.errors.length)o.appendChild(el("p","err","Some sources failed: "+d.errors.join(", ")));
 if(!d.primary){
 applyMarks();
-if(!d.skippedRead){
+if(!d.skippedRead&&!(d.upcoming&&d.upcoming.length)){
 var c=el("div","card chips");c.appendChild(el("p","mut",d.related&&d.related.length?"No exact title or author matches. Try used prices:":"No library matches. Try used prices:"));
 (d.used||[]).forEach(function(x){c.appendChild(link(x.source,x.url))});o.appendChild(c)}
+if(d.upcoming&&d.upcoming.length){o.appendChild(el("h2","","Not at Multnomah yet / Upcoming"));d.upcoming.forEach(function(u){o.appendChild(upcomingCard(u))})}
 if(d.related&&d.related.length){o.appendChild(el("h2","","Related"));d.related.forEach(function(w){o.appendChild(work(w,false))});applyMarks()}
 return}
 o.appendChild(work(d.primary,true));
 if(d.others&&d.others.length){o.appendChild(el("h2","","More results for this search"));d.others.forEach(function(w){o.appendChild(work(w,false))})}
+if(d.upcoming&&d.upcoming.length){o.appendChild(el("h2","","Not at Multnomah yet / Upcoming"));d.upcoming.forEach(function(u){o.appendChild(upcomingCard(u))})}
 if(d.related&&d.related.length){o.appendChild(el("h2","","Related"));d.related.forEach(function(w){o.appendChild(work(w,false))})}
 applyMarks()}
 function search(q,exact,includeRead){
@@ -682,7 +698,8 @@ function updateViewOpts(){
 var sel=$("view");if(!sel)return;
 var ow=sel.querySelector('option[value="wtr"]');if(ow)ow.textContent="Want to Read"+(wtrData.length?" ("+wtrData.length+")":"");
 var ol=sel.querySelector('option[value="later"]');if(ol)ol.textContent="For Later (Library)"+(laterData&&laterData.length?" ("+laterData.length+")":"");
-var or=sel.querySelector('option[value="read"]');if(or)or.textContent="Read"+(readData&&readData.length?" ("+readData.length+")":"")}
+var or=sel.querySelector('option[value="read"]');if(or)or.textContent="Read"+(readData&&readData.length?" ("+readData.length+")":"");
+var oa=sel.querySelector('option[value="alerts"]');if(oa){var tot=(alertsData.books||[]).length+(alertsData.authors||[]).length;oa.textContent="Alerts"+(tot?" ("+tot+")":"")}}
 function markAsRead(title,author,btn,onDone){
 if(btn){btn.disabled=true;btn.textContent="Saving…"}
 apiFetch(GR+"?action=mark_read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:title,author:author||""})})
@@ -1014,6 +1031,118 @@ if(files&&files.length){e.preventDefault();setView("main");scanFiles(files)}});
 $("q").addEventListener("keydown",function(e){if(e.key==="Enter")search($("q").value)});
 (function(){var ec=$("exclco");if(ec){try{ec.checked=localStorage.getItem("bf_excl_co")==="1"}catch(e){}ec.onchange=function(){try{localStorage.setItem("bf_excl_co",ec.checked?"1":"0")}catch(e){}}}})();
 initBranches();
+function isBookWatched(t,a){return (alertsData.books||[]).some(function(b){return same(t,a,b.title,b.author)})}
+function isAuthorWatched(a){var na=nk(a);return (alertsData.authors||[]).some(function(x){return nk(x.author)===na})}
+function upcomingCard(u){
+var c=el("div","rcard");var top=el("div","rtop");
+var main=el("div","rmain");main.style.cursor="default";
+var cv=el("div","cv rcv","📖");main.appendChild(cv);setCover(cv,{title:u.title,author:u.author,cover:u.cover});
+var t=el("span");t.appendChild(document.createTextNode(u.title));
+var rel=u.releaseDate?("Releases "+dueTxt(u.releaseDate)+(u.releaseDate.slice(0,4)>String(new Date().getFullYear())?" "+u.releaseDate.slice(0,4):"")):"";
+t.appendChild(el("small","",[u.author,rel].filter(Boolean).join(" · ")));
+main.appendChild(t);
+var rr=el("span","rright");rr.style.flexWrap="wrap";rr.style.justifyContent="flex-end";
+var ds=el("div","desc");ds.hidden=true;if(u.description)ds.textContent=u.description;
+if(u.description){var ib=el("button","ibtn","ⓘ");ib.type="button";ib.title="Show description";ib.onclick=function(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden)};rr.appendChild(ib)}
+var sbw=el("button","ibtn",isWtrBook(u.title,u.author)?"Saved ✓":"🔖 Save");sbw.type="button";if(isWtrBook(u.title,u.author))sbw.classList.add("on");
+sbw.onclick=function(){saveForLater({title:u.title,author:u.author||"",year:u.year,cover:u.cover},sbw)};
+rr.appendChild(sbw);
+var wb=el("button","hbtn",isBookWatched(u.title,u.author)?"Watching ✓":"🔔 Notify me");wb.type="button";
+if(isBookWatched(u.title,u.author))wb.disabled=true;
+wb.onclick=function(){watchBook(u,wb)};
+rr.appendChild(wb);
+top.appendChild(main);top.appendChild(rr);c.appendChild(top);if(u.description)c.appendChild(ds);
+return c}
+function watchBook(u,btn){
+if(btn){btn.disabled=true;btn.textContent="Saving…"}
+apiFetch(ALERTS+"?action=watch_book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:u.title,author:u.author||"",releaseDate:u.releaseDate||"",cover:u.cover||""})})
+.then(function(r){return r.json()}).then(function(d){
+if(!d.ok)throw new Error(d.error||"failed");
+alertsLoad(true);
+if(btn){btn.textContent="Watching ✓"}
+}).catch(function(e){if(btn){btn.disabled=false;btn.textContent="🔔 Notify me"}alert("Couldn’t save watch: "+e.message)})}
+function unwatchBook(id,btn){
+if(btn){btn.disabled=true;btn.textContent="…"}
+apiFetch(ALERTS+"?action=unwatch_book",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})})
+.then(function(r){return r.json()}).then(function(){alertsLoad(true)}).catch(function(){if(btn){btn.disabled=false;btn.textContent="×"}})}
+function watchAuthor(author,btn){
+author=String(author||"").trim();if(!author)return;
+if(btn){btn.disabled=true;btn.textContent="Following…"}
+apiFetch(ALERTS+"?action=watch_author",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({author:author})})
+.then(function(r){return r.json()}).then(function(d){
+if(!d.ok)throw new Error(d.error||"failed");
+alertsLoad(true);
+if(btn){btn.textContent="Following ✓";btn.classList.add("on")}
+if($("authorq"))$("authorq").value="";
+if(d.upcoming&&d.upcoming.length){
+var names=d.upcoming.map(function(x){return x.title+(x.releaseDate?" ("+x.releaseDate+")":"")}).join(", ");
+if($("alertstat"))$("alertstat").textContent="Upcoming found: "+names}
+}).catch(function(e){if(btn){btn.disabled=false;btn.textContent="Follow"}alert("Couldn’t follow author: "+e.message)})}
+function unwatchAuthor(id,btn){
+if(btn){btn.disabled=true;btn.textContent="…"}
+apiFetch(ALERTS+"?action=unwatch_author",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})})
+.then(function(r){return r.json()}).then(function(){alertsLoad(true)}).catch(function(){if(btn){btn.disabled=false;btn.textContent="×"}})}
+function showAlertBanner(finds){
+if(!finds||!finds.length)return;
+var bn=$("banner");if(!bn)return;
+var msg=finds.map(function(f){return f.kind==="book_found"?("Now in library: "+f.title):("New from "+f.author+": "+f.title)}).join(" · ");
+bn.textContent="🔔 "+msg;bn.style.color="var(--ok)";bn.hidden=false}
+function alertsLoad(skipAuto){
+apiFetch(ALERTS+"?action=list").then(function(r){return r.json()}).then(function(d){
+alertsData={books:d.books||[],authors:d.authors||[]};
+updateViewOpts();
+if(!$("v-alerts").hidden)renderAlerts();
+var found=(alertsData.books||[]).filter(function(b){return b.status==="found"||b.status==="new_release"});
+if(found.length){showAlertBanner(found.map(function(b){return {kind:b.status==="found"?"book_found":"author_new_book",title:b.title,author:b.author}}))}
+var last=0;try{last=parseInt(localStorage.getItem("bf_alerts_t")||"0",10)}catch(e){}
+if(!skipAuto&&((alertsData.books||[]).length||(alertsData.authors||[]).length)&&Date.now()-last>21600000){alertsCheck(true)}
+}).catch(function(){})}
+function alertsCheck(silent){
+var b=$("alertcheck"),st=$("alertstat");
+if(!silent&&b){b.disabled=true;b.textContent="Checking…"}
+if(!silent&&st)st.textContent="Checking Multnomah, Libby & upcoming releases…";
+apiFetch(ALERTS+"?action=check").then(function(r){return r.json()}).then(function(d){
+try{localStorage.setItem("bf_alerts_t",String(Date.now()))}catch(e){}
+if(b){b.disabled=false;b.textContent="Check alerts now"}
+alertsData={books:d.books||[],authors:d.authors||[]};
+updateViewOpts();
+if(!$("v-alerts").hidden)renderAlerts();
+if(st)st.textContent=(d.newFinds&&d.newFinds.length)?("Found "+d.newFinds.length+" new alert(s)!"):("Checked "+(d.checkedBooks||0)+" book(s) & "+(d.checkedAuthors||0)+" author(s) — no new changes");
+if(d.newFinds&&d.newFinds.length)showAlertBanner(d.newFinds);
+}).catch(function(e){if(b){b.disabled=false;b.textContent="Check alerts now"}if(!silent&&st)st.textContent="Check failed: "+e.message})}
+function renderAlerts(){
+var ob=$("alertbooks"),oa=$("alertauthors");if(!ob||!oa)return;
+ob.textContent="";oa.textContent="";
+var books=alertsData.books||[],authors=alertsData.authors||[];
+if(!books.length)ob.appendChild(el("p","mut","No watched books yet. Search an author or upcoming title and tap 🔔 Notify me."));
+books.forEach(function(b){
+var wrap=el("div","rcard");var top=el("div","rtop");
+var main=el("button","rmain");main.type="button";
+var cv=el("div","cv rcv","📖");main.appendChild(cv);setCover(cv,{title:b.title,author:b.author,cover:b.cover});
+var t=el("span");t.appendChild(document.createTextNode(b.title));
+var stTxt=b.status==="found"?"Available / On order at library!":b.status==="new_release"?"New release announced":"Watching";
+t.appendChild(el("small","",[b.author,b.release_date?("Releases "+b.release_date):"",stTxt].filter(Boolean).join(" · ")));
+main.appendChild(t);
+main.onclick=function(){setView("main");search((b.title+" "+(b.author||"")).trim());window.scrollTo(0,0)};
+var rr=el("span","rright");
+if(b.status==="found")rr.appendChild(el("span","b borrow_now","In library ✓"));
+else if(b.status==="new_release")rr.appendChild(el("span","b hold","New"));
+var ub=el("button","ibtn","×");ub.type="button";ub.title="Remove watch";ub.onclick=function(){unwatchBook(b.id,ub)};
+rr.appendChild(ub);top.appendChild(main);top.appendChild(rr);wrap.appendChild(top);ob.appendChild(wrap)});
+if(!authors.length)oa.appendChild(el("p","mut","No followed authors yet. Enter an author name above or tap 🔔 Follow author on any search result."));
+authors.forEach(function(a){
+var wrap=el("div","rcard");var top=el("div","rtop");
+var main=el("button","rmain");main.type="button";
+var t=el("span");t.appendChild(document.createTextNode(a.author));
+var sub=a.last_checked_at?("Checked "+dueTxt(a.last_checked_at.slice(0,10))):"Watching";
+t.appendChild(el("small","",sub));main.appendChild(t);
+main.onclick=function(){setView("main");search(a.author);window.scrollTo(0,0)};
+var rr=el("span","rright");
+var ub=el("button","ibtn","×");ub.type="button";ub.title="Unfollow author";ub.onclick=function(){unwatchAuthor(a.id,ub)};
+rr.appendChild(ub);top.appendChild(main);top.appendChild(rr);wrap.appendChild(top);oa.appendChild(wrap)})}
+if($("alertcheck"))$("alertcheck").onclick=function(){alertsCheck(false)};
+if($("authorbtn"))$("authorbtn").onclick=function(){watchAuthor($("authorq").value,$("authorbtn"))};
+if($("authorq"))$("authorq").addEventListener("keydown",function(e){if(e.key==="Enter")watchAuthor($("authorq").value,$("authorbtn"))});
 boot();
 </script>
 </body>
