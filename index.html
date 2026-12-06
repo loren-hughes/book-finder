@@ -360,7 +360,7 @@ var id=recId(f);
 var qs=id?("id="+E(id)):("q="+E((w.title+" "+(w.author||"")).trim())+"&kind="+E(k||""));
 btn.disabled=true;btn.textContent="Saving…";
 apiFetch(LIB+"?action=forlater&"+qs).then(function(r){return r.json()}).then(function(d){
-if(d.status>=200&&d.status<300){btn.textContent="For later ✓";laterLoad(true)}
+if((d.status>=200&&d.status<300)||d.status===409||/already on shelf|ShelfItemAlreadyExists/i.test(String(d.body||""))){btn.textContent="For later ✓";laterLoad(true)}
 else{btn.disabled=false;btn.textContent="For later";alert("Couldn’t save to Multnomah For Later ("+(d.status||d.error)+"). "+String(d.body||"").slice(0,250))}
 }).catch(function(e){btn.disabled=false;btn.textContent="For later";alert("Couldn’t save to Multnomah For Later: "+e.message)})}
 function placeHold(w,f,btn){
@@ -424,7 +424,7 @@ if(k==="Print"&&!card.holdBtn)card.holdBtn=hb;
 hb.onclick=function(){placeHold(w,f,hb)};
 if(printHeld(w)){hb.disabled=true;hb.textContent="On hold ✓"}
 var mBadge=fmtBadge(f,f.rank==="borrow_now"?"Available":(LBL[f.rank]||f.rank));
-fr.appendChild(flb);fr.appendChild(hb);fr.appendChild(mBadge);row.appendChild(a);row.appendChild(fr);c.appendChild(row);return}
+fr.appendChild(flb);fr.appendChild(hb);if(f.rank!=="hold")fr.appendChild(mBadge);row.appendChild(a);row.appendChild(fr);c.appendChild(row);return}
 if(f.source==="spotify"){
 var srow=el("div","fmt");
 var sa=el("a","fl");sa.href=safeUrl(f.url);sa.target="_blank";sa.rel="noopener";sa.appendChild(document.createTextNode("Spotify"));sa.appendChild(el("small","",d.join(" · ")));
@@ -909,7 +909,7 @@ if(d.primary){resBox.appendChild(work(d.primary,true));applyMarks()}
 else{var c=el("div","card chips");c.appendChild(el("p","mut","No library matches. Try used prices:"));(d.used||[]).forEach(function(x){c.appendChild(link(x.source,x.url))});resBox.appendChild(c)}
 }).catch(function(e){checked=false;cb.disabled=false;cb.textContent="Formats";resBox.textContent="";resBox.appendChild(el("p","err",e.message))})}
 main.onclick=toggleCheck;cb.onclick=toggleCheck;
-rr.appendChild(ib);if(hb)rr.appendChild(hb);if(avBadge)rr.appendChild(avBadge);rr.appendChild(cb);rr.appendChild(ub);
+rr.appendChild(ib);if(hb)rr.appendChild(hb);if(avBadge&&(!hb||b.available===true))rr.appendChild(avBadge);rr.appendChild(cb);rr.appendChild(ub);
 top.appendChild(main);top.appendChild(rr);
 wrap.appendChild(top);wrap.appendChild(ds);wrap.appendChild(resBox);
 return wrap}
