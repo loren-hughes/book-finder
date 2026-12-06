@@ -54,6 +54,10 @@ async function mcl(q: string, f: string): Promise<R[]> {
   const re = /\/v2\/record\/(S\d+C\d+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) if (!pos.has(m[1])) { pos.set(m[1], m.index); ids.push(m[1]); }
+  let bibs: Record<string, any> = {};
+  const isoRe = /<script[^>]*data-iso-key="[^"]*"[^>]*>([\s\S]*?)<\/script>/gi;
+  let im: RegExpExecArray | null;
+  while ((im = isoRe.exec(html))) { try { const j = JSON.parse(im[1]); if (j?.entities?.bibs) bibs = j.entities.bibs; } catch (_) {} }
   const items: R[] = [];
   for (let n = 0; n < Math.min(ids.length, 10); n++) {
     const start = pos.get(ids[n])!;
@@ -64,10 +68,15 @@ async function mcl(q: string, f: string): Promise<R[]> {
     const a = pick(/availability for (.+?), ([^,]+?), (Available|All copies in use|Unavailable|Not available|Coming soon|On order|In transit|Held for you)/);
     if (!a || /[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]/.test(a[1])) continue;
     const au = raw.match(/searchType=author[^>]*>\s*([^<]+?)\s*</);
-    const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*copies/);
+    const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*cop(?:y|ies)/i);
+    const av = bibs[ids[n]]?.availability;
+    const available = a[3] === "Available";
+    const holds = h ? Number(h[1]) : (typeof av?.heldCopies === "number" ? av.heldCopies : undefined);
+    const copies = h ? Number(h[2]) : (typeof av?.totalCopies === "number" ? av.totalCopies : 0);
+    const waitDays = !available && copies > 0 && holds != null ? Math.max(7, Math.ceil(((holds + 1) / copies) * 21)) : undefined;
     items.push({
       source: "mcl", title: a[1], author: au?.[1], format: a[2],
-      owned: true, available: a[3] === "Available", holds: h ? Number(h[1]) : undefined,
+      owned: true, available, holds, waitDays,
       url: `https://multcolib.bibliocommons.com/v2/record/${ids[n]}`,
     });
   }

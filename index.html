@@ -233,7 +233,7 @@ $("keybtn").onclick=tryKey;
 $("key").addEventListener("keydown",function(e){if(e.key==="Enter")tryKey()});
 function call(params){return apiFetch(API+"?"+params.replace(/^&/,"")).then(function(r){if(r.status===401){setKey("");boot();throw new Error("Wrong access key")}return r.json()})}
 function kind(f){var s=(f.format||"").toLowerCase();if(f.source==="spotify"||/audio|on cd/.test(s))return"Audiobook";if(/ebook|e-book|digital/.test(s))return"Ebook";if(/magazine|periodical/.test(s))return"Magazine";if(/dvd|blu|video|film/.test(s))return"Video";return"Print"}
-function wait(f){if(f.rank==="borrow_now")return"Available";var p=[];if(f.waitDays)p.push("~"+f.waitDays+" days");if(f.holds)p.push(f.holds+" holds");return p.join(" · ")||(f.note||"")}
+function wait(f){if(f.rank==="borrow_now")return"Available";var p=[];if(f.waitDays)p.push("~"+f.waitDays+" days");if(f.holds!=null)p.push(f.holds+(f.holds===1?" hold":" holds"));return p.join(" · ")||(f.note||"")}
 function fmtBadge(f,txt){if(!f.url)return el("span","b "+f.rank,txt);var a=el("a","b "+f.rank,txt);a.href=safeUrl(f.url);a.target="_blank";a.rel="noopener";return a}
 function $$(n){return "$"+Number(n).toFixed(2)}
 function nk(s){return (s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ").trim()}
