@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.json">
 <title>Book Finder</title>
 <script>(function(){try{var t=localStorage.getItem("bf_theme")||"auto";document.documentElement.setAttribute("data-theme",t);var f=parseInt(localStorage.getItem("bf_fs")||"16",10);if(f>=12&&f<=26)document.documentElement.style.setProperty("--fs",f+"px")}catch(e){}})();</script>
 <style>
@@ -127,6 +129,11 @@ a.b{text-decoration:none}
 </div>
 <div id="v-alerts" hidden>
 <div class="row" style="margin-bottom:8px;align-items:center"><button class="go" id="alertcheck" type="button">Check alerts now</button><span class="mut" id="alertstat"></span></div>
+<div class="card" id="pushcard">
+<div class="trow"><b style="font-size:1rem">📲 Phone Push Notifications</b><span class="fr"><button class="hbtn" id="pushenable" type="button">Enable notifications</button><button class="ibtn" id="pushtest" type="button">Send test</button></span></div>
+<p class="mut" style="margin:6px 0 0">Daily background checks run automatically at 8:00 AM PT. On iPhone: tap <b>Share → Add to Home Screen</b> in Safari first, open Book Finder from your Home Screen, then tap <b>Enable notifications</b>.</p>
+<p class="mut" id="pushstat" style="margin:6px 0 0"></p>
+</div>
 <h2>Watched Books</h2>
 <p class="mut" style="margin:0 0 8px">Upcoming or unowned books you’re watching for Multnomah / Libby availability.</p>
 <div id="alertbooks"></div>
@@ -1089,7 +1096,7 @@ var msg=finds.map(function(f){return f.kind==="book_found"?("Now in library: "+f
 bn.textContent="🔔 "+msg;bn.style.color="var(--ok)";bn.hidden=false}
 function alertsLoad(skipAuto){
 apiFetch(ALERTS+"?action=list").then(function(r){return r.json()}).then(function(d){
-alertsData={books:d.books||[],authors:d.authors||[]};
+alertsData={books:d.books||[],authors:d.authors||[],vapidPublic:d.vapidPublic||"",pushCount:d.pushCount||0};
 updateViewOpts();
 if(!$("v-alerts").hidden)renderAlerts();
 var found=(alertsData.books||[]).filter(function(b){return b.status==="found"||b.status==="new_release"});
@@ -1104,13 +1111,22 @@ if(!silent&&st)st.textContent="Checking Multnomah, Libby & upcoming releases…"
 apiFetch(ALERTS+"?action=check").then(function(r){return r.json()}).then(function(d){
 try{localStorage.setItem("bf_alerts_t",String(Date.now()))}catch(e){}
 if(b){b.disabled=false;b.textContent="Check alerts now"}
-alertsData={books:d.books||[],authors:d.authors||[]};
+alertsData={books:d.books||[],authors:d.authors||[],vapidPublic:d.vapidPublic||alertsData.vapidPublic||"",pushCount:alertsData.pushCount||0};
 updateViewOpts();
 if(!$("v-alerts").hidden)renderAlerts();
 if(st)st.textContent=(d.newFinds&&d.newFinds.length)?("Found "+d.newFinds.length+" new alert(s)!"):("Checked "+(d.checkedBooks||0)+" book(s) & "+(d.checkedAuthors||0)+" author(s) — no new changes");
 if(d.newFinds&&d.newFinds.length)showAlertBanner(d.newFinds);
 }).catch(function(e){if(b){b.disabled=false;b.textContent="Check alerts now"}if(!silent&&st)st.textContent="Check failed: "+e.message})}
+function b64uToU8(s){var p="=".repeat((4-s.length%4)%4);var b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));var a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
+function syncPushUI(){
+var eb=$("pushenable"),st=$("pushstat");if(!eb)return;
+if(!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){eb.textContent="Not supported here";eb.disabled=true;if(st)st.textContent="On iPhone, open Book Finder from your Home Screen (Share → Add to Home Screen) to enable push.";return}
+navigator.serviceWorker.register("/sw.js").then(function(reg){return reg.pushManager.getSubscription()}).then(function(sub){
+if(sub){eb.textContent="Enabled ✓";eb.classList.add("on");if(st&&!st.textContent)st.textContent="This device is subscribed to push alerts."}
+else{eb.textContent="Enable notifications";eb.classList.remove("on")}
+}).catch(function(){})}
 function renderAlerts(){
+syncPushUI();
 var ob=$("alertbooks"),oa=$("alertauthors");if(!ob||!oa)return;
 ob.textContent="";oa.textContent="";
 var books=alertsData.books||[],authors=alertsData.authors||[];
@@ -1141,6 +1157,29 @@ var rr=el("span","rright");
 var ub=el("button","ibtn","×");ub.type="button";ub.title="Unfollow author";ub.onclick=function(){unwatchAuthor(a.id,ub)};
 rr.appendChild(ub);top.appendChild(main);top.appendChild(rr);wrap.appendChild(top);oa.appendChild(wrap)})}
 if($("alertcheck"))$("alertcheck").onclick=function(){alertsCheck(false)};
+if($("pushenable"))$("pushenable").onclick=function(){
+var eb=$("pushenable"),st=$("pushstat");
+if(!alertsData.vapidPublic){if(st)st.textContent="Still loading push settings — try again in a moment.";return}
+eb.disabled=true;eb.textContent="Enabling…";if(st)st.textContent="";
+navigator.serviceWorker.register("/sw.js").then(function(){return navigator.serviceWorker.ready}).then(function(reg){
+return Notification.requestPermission().then(function(perm){
+if(perm!=="granted")throw new Error("Permission not granted ("+perm+")");
+return reg.pushManager.getSubscription().then(function(sub){
+if(sub)return sub;
+return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64uToU8(alertsData.vapidPublic)})})})
+}).then(function(sub){
+return apiFetch(ALERTS+"?action=subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(sub.toJSON())}).then(function(r){return r.json()})
+}).then(function(d){
+if(!d.ok)throw new Error(d.error||"subscribe failed");
+eb.disabled=false;eb.textContent="Enabled ✓";eb.classList.add("on");
+if(st)st.textContent="Phone notifications enabled! Tap Send test to verify."
+}).catch(function(e){eb.disabled=false;eb.textContent="Enable notifications";if(st)st.textContent="Couldn’t enable: "+e.message})};
+if($("pushtest"))$("pushtest").onclick=function(){
+var b=$("pushtest"),st=$("pushstat");b.disabled=true;b.textContent="Sending…";if(st)st.textContent="";
+apiFetch(ALERTS+"?action=test_push").then(function(r){return r.json()}).then(function(d){
+b.disabled=false;b.textContent="Send test";
+if(st)st.textContent=d.ok?("Test notification sent to "+d.sentCount+" device(s)!"):("Couldn’t send: "+(d.error||"no subscribed devices"))
+}).catch(function(e){b.disabled=false;b.textContent="Send test";if(st)st.textContent="Couldn’t send: "+e.message})};
 if($("authorbtn"))$("authorbtn").onclick=function(){watchAuthor($("authorq").value,$("authorbtn"))};
 if($("authorq"))$("authorq").addEventListener("keydown",function(e){if(e.key==="Enter")watchAuthor($("authorq").value,$("authorbtn"))});
 boot();

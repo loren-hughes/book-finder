@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
 
 const authOk = (k: string | null) => {
   const raw = Deno.env.get("APP_ACCESS_KEY") ?? "";
@@ -97,34 +98,82 @@ async function checkLibraryFormats(title: string, author?: string) {
   return found;
 }
 
-async function notifyNtfy(title: string, body: string) {
-  const topic = Deno.env.get("NTFY_TOPIC")?.trim();
-  if (!topic) return;
-  try {
-    await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
-      method: "POST",
-      headers: { Title: title },
-      body,
-      signal: AbortSignal.timeout(5000),
-    });
-  } catch (_) { /* ignore */ }
+async function getSettings() {
+  const { data } = await sb.from("alert_settings").select("ntfy_topic, cron_secret, vapid_public, vapid_private").eq("id", "default").maybeSingle();
+  return {
+    ntfyTopic: (data?.ntfy_topic || Deno.env.get("NTFY_TOPIC") || "").trim(),
+    cronSecret: (data?.cron_secret || "").trim(),
+    vapidPublic: (data?.vapid_public || "").trim(),
+    vapidPrivate: (data?.vapid_private || "").trim(),
+  };
+}
+
+async function sendWebPush(settings: { vapidPublic: string; vapidPrivate: string }, title: string, body: string) {
+  if (!settings.vapidPublic || !settings.vapidPrivate) return { sentCount: 0, error: "VAPID keys not configured" };
+  const { data: subs } = await sb.from("push_subscriptions").select("*");
+  if (!subs?.length) return { sentCount: 0, error: "No subscribed devices yet" };
+  webpush.setVapidDetails("mailto:alerts@bookfinder.app", settings.vapidPublic, settings.vapidPrivate);
+  const payload = JSON.stringify({ title, body, url: "/#alerts" });
+  let sentCount = 0;
+  let lastErr = "";
+  for (const s of subs) {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
+      sentCount++;
+    } catch (e: any) {
+      const code = e?.statusCode;
+      if (code === 404 || code === 410) {
+        await sb.from("push_subscriptions").delete().eq("id", s.id);
+      }
+      lastErr = e?.message || `HTTP ${code || "error"}`;
+    }
+  }
+  return { sentCount, total: subs.length, error: sentCount ? undefined : lastErr };
 }
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: H });
   const url = new URL(req.url);
   const k = req.headers.get("x-app-key") ?? url.searchParams.get("k");
-  if (!authOk(k)) return out({ error: "unauthorized" }, 401);
+  const cronHdr = req.headers.get("x-cron-secret") ?? "";
+  const settings = await getSettings();
+  const isCron = !!cronHdr && !!settings.cronSecret && cronHdr === settings.cronSecret;
+  if (!authOk(k) && !isCron) return out({ error: "unauthorized" }, 401);
 
   const action = url.searchParams.get("action") ?? "list";
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
 
   if (action === "list") {
-    const [{ data: books }, { data: authors }] = await Promise.all([
+    const [{ data: books }, { data: authors }, { count: pushCount }] = await Promise.all([
       sb.from("watch_books").select("*").order("created_at", { ascending: false }),
       sb.from("watch_authors").select("*").order("created_at", { ascending: false }),
+      sb.from("push_subscriptions").select("id", { count: "exact", head: true }),
     ]);
-    return out({ books: books ?? [], authors: authors ?? [] });
+    return out({ books: books ?? [], authors: authors ?? [], vapidPublic: settings.vapidPublic, pushCount: pushCount ?? 0 });
+  }
+
+  if (action === "subscribe") {
+    const endpoint = String(body.endpoint ?? "").trim();
+    const p256dh = String(body.keys?.p256dh ?? "").trim();
+    const auth = String(body.keys?.auth ?? "").trim();
+    if (!endpoint || !p256dh || !auth) return out({ error: "invalid push subscription" }, 400);
+    const { error } = await sb.from("push_subscriptions").upsert({
+      endpoint, p256dh, auth, user_agent: req.headers.get("user-agent") ?? null,
+    }, { onConflict: "endpoint" });
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true });
+  }
+
+  if (action === "unsubscribe") {
+    const endpoint = String(body.endpoint ?? "").trim();
+    if (!endpoint) return out({ error: "endpoint required" }, 400);
+    await sb.from("push_subscriptions").delete().eq("endpoint", endpoint);
+    return out({ ok: true });
+  }
+
+  if (action === "test_push") {
+    const res = await sendWebPush(settings, "Book Finder Test", "Phone push notifications are working! Daily checks run at 8:00 AM PT.");
+    return out({ ok: res.sentCount > 0, ...res });
   }
 
   if (action === "watch_book") {
@@ -225,7 +274,7 @@ Deno.serve(async (req) => {
           ? `Now at Multnomah/Libby: ${f.title}${f.author ? ` (${f.author})` : ""}`
           : `New book by ${f.author}: ${f.title}${f.releaseDate ? ` (releases ${f.releaseDate})` : ""}`
       );
-      await notifyNtfy("Book Finder Alert", lines.join("\n"));
+      await sendWebPush(settings, "Book Finder Alert", lines.join("\n"));
     }
 
     const [{ data: updatedBooks }, { data: updatedAuthors }] = await Promise.all([
@@ -238,6 +287,7 @@ Deno.serve(async (req) => {
       newFinds,
       books: updatedBooks ?? [],
       authors: updatedAuthors ?? [],
+      vapidPublic: settings.vapidPublic,
     });
   }
 
