@@ -107,6 +107,29 @@ const junk = (s: string) =>
   s.length > 45 ||
   /\d{4}/.test(s);
 
+const SKIP_TITLE = /\b(media tie-in|encyclopedia|coloring book|omnibus|box set|star wars|minecraft|marvel|sneak peek)\b/i;
+const hasNonLatin = (s?: string) => /[\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s ?? "");
+
+const MAINSTREAM_PENALTY = new Set([
+  "stephen king", "dean koontz", "dan brown", "john grisham", "james patterson",
+  "lee child", "michael crichton", "george r r martin", "patrick rothfuss",
+  "neil gaiman", "h p lovecraft", "cormac mccarthy", "harlan coben",
+  "david baldacci", "robert e howard", "algernon blackwood", "william hope hodgson",
+  "arthur machen", "f scott fitzgerald", "scott cawthon", "stieg larsson",
+]);
+
+const FEMALE_HORROR_AUTHORS = [
+  "Mona Awad", "Rachel Harrison", "Catriona Ward", "Julia Armfield",
+  "Tananarive Due", "Ania Ahlborn", "T. Kingfisher", "Silvia Moreno-Garcia",
+  "Carmen Maria Machado", "Mariana Enriquez", "Agustina Bazterrica",
+  "Hailey Piper", "Cassandra Khaw", "Gemma Files", "Kirsty Logan",
+  "Ottessa Moshfegh", "Alma Katsu", "Isabel Canas", "V. Castro",
+  "Simone St. James", "Jennifer McMahon", "Darcy Coates", "Caitlin R. Kiernan",
+  "Gretchen Felker-Martin", "CJ Leede", "Samantha Hunt", "Sarah Langan",
+  "Nghi Vo", "Alexis Henderson", "Tamsyn Muir", "Delilah S. Dawson", "Mia Ballard",
+];
+const FEMALE_HORROR_SET = new Set(FEMALE_HORROR_AUTHORS.map((a) => norm(a)));
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: H });
   const url = new URL(req.url);
@@ -140,37 +163,61 @@ Deno.serve(async (req) => {
   if (!genres.length && !authors.length) return out({ error: "Not enough history to base recommendations on yet" }, 400);
 
   const wantsChildren = genres.some((g) => CHILDREN_SUBJ.test(pretty(g)));
-  const ckey = "r5:" + norm(genres.join(",") + "|" + authors.join(",") + "|" + since);
+  const wantsHorror = genres.some((g) => /horror|thriller|gothic|macabre|dark|occult|ghost|vampire|witch/i.test(pretty(g)));
+  const ckey = "r6:" + norm(genres.join(",") + "|" + authors.join(",") + "|" + since);
   const { data: hit } = await sb.from("source_results").select("data,fetched_at").eq("query_norm", ckey).eq("source", "recs").maybeSingle();
   let pool: Cand[];
   if (hit && !url.searchParams.get("refresh") && Date.now() - new Date(hit.fetched_at).getTime() < TTL) pool = hit.data;
   else {
     const map = new Map<string, Cand>();
     const add = (title: string, author: string, extra: Partial<Cand>, why: string, w: number) => {
-      if (!title || !author) return;
+      if (!title || !author || SKIP_TITLE.test(title) || hasNonLatin(title)) return;
       const key = tkey(title) + "|" + surname(author);
       const c = map.get(key) ?? { title, author, score: 0, why: [], editions: 0 };
+      const na = norm(author);
+      if (c.score === 0) {
+        if (FEMALE_HORROR_SET.has(na)) c.score += 2.5;
+        if (MAINSTREAM_PENALTY.has(na)) c.score -= 4;
+        if ((extra.editions ?? 0) > 30) c.score -= 1.5;
+      }
       c.score += w; if (!c.why.includes(why)) c.why.push(why);
       Object.assign(c, { year: c.year ?? extra.year, cover: c.cover ?? extra.cover, editions: Math.max(c.editions, extra.editions ?? 0) });
       map.set(key, c);
     };
     const fields = "title,author_name,cover_i,first_publish_year,edition_count,subject";
     const cov = (id?: number) => (id ? `https://covers.openlibrary.org/b/id/${id}-M.jpg` : undefined);
+    const gSince = Math.max(since, 2012);
+    const seedSet = new Set(authors.map((a) => norm(a)));
+    const discoveryAuthors = wantsHorror
+      ? FEMALE_HORROR_AUTHORS.filter((a) => !seedSet.has(norm(a))).sort(() => Math.random() - 0.5).slice(0, 6)
+      : [];
     await Promise.all([
       ...genres.map(async (g) => {
-        const q = `subject:"${pretty(g)}" AND first_publish_year:[${since} TO 2026] AND language:eng`;
-        const j = await ol(`https://openlibrary.org/search.json?q=${E(q)}&sort=editions&limit=40&fields=${fields}`);
+        const q = `subject:"${pretty(g)}" AND first_publish_year:[${gSince} TO 2026] AND language:eng`;
+        const j = await ol(`https://openlibrary.org/search.json?q=${E(q)}&sort=rating&limit=40&fields=${fields}`);
         for (const d of j?.docs ?? []) {
           if (!wantsChildren && isKidsBook(d.subject)) continue;
           add(d.title, d.author_name?.[0], { year: d.first_publish_year, cover: cov(d.cover_i), editions: d.edition_count ?? 0 }, pretty(g), 1);
         }
       }),
       ...authors.map(async (a) => {
-        const j = await ol(`https://openlibrary.org/search.json?author=${E(a)}&limit=10&sort=editions&fields=${fields}`);
-        for (const d of j?.docs ?? []) add(d.title, d.author_name?.[0], { year: d.first_publish_year, cover: cov(d.cover_i), editions: d.edition_count ?? 0 }, `more by ${a}`, 3);
+        const q = `author:"${a}" AND first_publish_year:[${since} TO 2026] AND language:eng`;
+        const j = await ol(`https://openlibrary.org/search.json?q=${E(q)}&limit=8&sort=rating&fields=${fields}`);
+        for (const d of j?.docs ?? []) {
+          if (!wantsChildren && isKidsBook(d.subject)) continue;
+          add(d.title, d.author_name?.[0], { year: d.first_publish_year, cover: cov(d.cover_i), editions: d.edition_count ?? 0 }, `more by ${a}`, 2.5);
+        }
+      }),
+      ...discoveryAuthors.map(async (a) => {
+        const q = `author:"${a}" AND first_publish_year:[${since} TO 2026] AND language:eng`;
+        const j = await ol(`https://openlibrary.org/search.json?q=${E(q)}&limit=6&sort=rating&fields=${fields}`);
+        for (const d of j?.docs ?? []) {
+          if (!wantsChildren && isKidsBook(d.subject)) continue;
+          add(d.title, d.author_name?.[0], { year: d.first_publish_year, cover: cov(d.cover_i), editions: d.edition_count ?? 0 }, "women in horror", 1.5);
+        }
       }),
     ]);
-    pool = [...map.values()].sort((a, b) => b.score - a.score || b.editions - a.editions).slice(0, 80);
+    pool = [...map.values()].sort((a, b) => b.score - a.score || (b.year ?? 0) - (a.year ?? 0)).slice(0, 80);
     await sb.from("source_results").upsert({ query_norm: ckey, source: "recs", data: pool, fetched_at: new Date().toISOString() });
   }
 
@@ -193,7 +240,7 @@ Deno.serve(async (req) => {
   };
   const libbyPref = (c: { libby?: { status?: string } | null }) => (c.libby?.status === "borrow_now" ? 0 : 1);
   const sorted = checked.sort(
-    (a, b) => rank(a) - rank(b) || b.score - a.score || libbyPref(a) - libbyPref(b) || b.editions - a.editions
+    (a, b) => rank(a) - rank(b) || b.score - a.score || libbyPref(a) - libbyPref(b) || (b.year ?? 0) - (a.year ?? 0)
   );
 
   // Variety: at most two books per author.
