@@ -16,7 +16,7 @@ type R = { source: string; title: string; author?: string; format?: string; avai
 
 const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: H });
 
-const clean = (s?: string) => s ? s.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&rsquo;/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
+const clean = (s?: string) => s ? s.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;|&rsquo;/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
 
 async function libby(q: string): Promise<R[]> {
   const u = `https://thunder.api.overdrive.com/v2/libraries/multcolib/media?query=${E(q)}&perPage=16&page=1&x-client-id=dewey`;
@@ -67,6 +67,9 @@ async function mcl(q: string, f: string): Promise<R[]> {
     const pick = (r: RegExp) => text.match(r) ?? raw.match(r);
     const a = pick(/availability for (.+?), ([^,]+?), (Available|All copies in use|Unavailable|Not available|Coming soon|On order|In transit|Held for you)/);
     if (!a || /[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]/.test(a[1])) continue;
+    const lang = bibs[ids[n]]?.briefInfo?.primaryLanguage;
+    if (lang && lang !== "eng") continue;
+    const title = clean(a[1]) ?? a[1];
     const au = raw.match(/searchType=author[^>]*>\s*([^<]+?)\s*</);
     const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*cop(?:y|ies)/i);
     const av = bibs[ids[n]]?.availability;
@@ -75,7 +78,7 @@ async function mcl(q: string, f: string): Promise<R[]> {
     const copies = h ? Number(h[2]) : (typeof av?.totalCopies === "number" ? av.totalCopies : 0);
     const waitDays = !available && copies > 0 && holds != null ? Math.max(7, Math.ceil(((holds + 1) / copies) * 21)) : undefined;
     items.push({
-      source: "mcl", title: a[1], author: au?.[1], format: a[2],
+      source: "mcl", title, author: au?.[1], format: a[2],
       owned: true, available, holds, waitDays,
       url: `https://multcolib.bibliocommons.com/v2/record/${ids[n]}`,
     });
@@ -430,7 +433,7 @@ Deno.serve(async (req) => {
   const errors: string[] = [];
   const guard = (p: Promise<R[]>) => p.catch((e) => { errors.push(String(e.message ?? e)); return [] as R[]; });
   const gather = (query: string) => {
-    const n = "en2:" + query.toLowerCase();
+    const n = "en3:" + query.toLowerCase();
     return Promise.all([
       guard(cached(n, "libby", () => libby(query))),
       guard(cached(n, "spotify", () => spotify(query))),
