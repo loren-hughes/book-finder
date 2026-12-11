@@ -94,7 +94,7 @@ async function spotify(q: string): Promise<R[]> {
   });
   if (!tr.ok) throw new Error(`spotify token ${tr.status}`);
   const t = await tr.json();
-  const res = await fetch(`https://api.spotify.com/v1/search?type=audiobook&market=US&limit=5&q=${E(q)}`, {
+  const res = await fetch(`https://api.spotify.com/v1/search?type=audiobook&market=US&limit=10&q=${E(q)}`, {
     headers: { Authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`spotify ${res.status}`);
@@ -124,6 +124,38 @@ async function appleBooks(q: string): Promise<R[]> {
       note: i.releaseDate ? String(i.releaseDate).slice(0, 10) : undefined,
       year: i.releaseDate ? Number(String(i.releaseDate).slice(0, 4)) : undefined,
     }));
+}
+
+async function goodreadsSearch(q: string): Promise<R[]> {
+  const res = await fetch(`https://www.goodreads.com/search?q=${E(q)}`, {
+    headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36" },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) return [];
+  const html = await res.text();
+  const rows = html.split(/<tr[^>]*itemtype="http:\/\/schema\.org\/Book"[^>]*>/).slice(1, 15);
+  const items: R[] = [];
+  for (const row of rows) {
+    const tm = row.match(/class="bookTitle"[^>]*href="([^"]+)"[^>]*>[\s\S]*?<span[^>]*>([\s\S]*?)<\/span>/);
+    const am = row.match(/class="authorName"[^>]*>[\s\S]*?<span[^>]*>([\s\S]*?)<\/span>/);
+    const title = clean(tm?.[2]);
+    const author = clean(am?.[1]);
+    if (!title || !author || /unknown author/i.test(author)) continue;
+    const im = row.match(/class="bookCover"[^>]*src="([^"]+)"/);
+    const cover = im?.[1] && !/nophoto/i.test(im[1]) ? im[1] : undefined;
+    const ym = row.match(/published\s+(\d{4})/);
+    const year = ym ? Number(ym[1]) : undefined;
+    const href = tm?.[1]?.split("?")[0] ?? "";
+    items.push({
+      source: "goodreads",
+      title,
+      author,
+      url: href ? `https://www.goodreads.com${href}` : "https://www.goodreads.com",
+      cover,
+      year,
+    });
+  }
+  return items;
 }
 
 async function cached(qn: string, source: string, fn: () => Promise<R[]>): Promise<R[]> {
@@ -405,12 +437,13 @@ Deno.serve(async (req) => {
       guard(cached(n, "mcl_BK", () => mcl(query, "BK"))),
       guard(cached(n, "mcl_AB", () => mcl(query, "AB"))),
       guard(cached(n, "apple", () => appleBooks(query))),
+      guard(cached(n, "gr_search", () => goodreadsSearch(query))),
     ]);
   };
 
   let usedQ = q;
   let corrected: { from: string; to: string; author?: string } | null = null;
-  let [lib, spo, bk, ab, app] = await gather(q);
+  let [lib, spo, bk, ab, app, gr] = await gather(q);
 
   const qt = norm(q).split(" ").filter(Boolean);
   const strong = (rs: R[]) => rs.some((r) => { const t = norm(r.title), a = norm(r.author); return qt.every((w) => t.includes(w)) || qt.every((w) => a.includes(w)); });
@@ -420,19 +453,10 @@ Deno.serve(async (req) => {
       if (!g || corrected) continue;
       const combined = g.title === g.author ? g.title : `${g.title} ${g.author}`.trim();
       for (const attempt of [...new Set([g.short, combined, g.title])]) {
-        const [l2, s2, b2, a2, ap2] = await gather(attempt);
-        if (l2.length || b2.length || a2.length || ap2.length) { [lib, spo, bk, ab, app] = [l2, s2, b2, a2, ap2]; usedQ = attempt; corrected = { from: q, to: g === f1 ? g.title : g.short, author: g.author }; break; }
+        const [l2, s2, b2, a2, ap2, gr2] = await gather(attempt);
+        if (l2.length || b2.length || a2.length || ap2.length) { [lib, spo, bk, ab, app, gr] = [l2, s2, b2, a2, ap2, gr2]; usedQ = attempt; corrected = { from: q, to: g === f1 ? g.title : g.short, author: g.author }; break; }
       }
     }
-  }
-
-  const order: string[] = [];
-  const map = new Map<string, { title: string; author?: string; formats: R[] }>();
-  for (const r of [...lib, ...bk, ...ab]) {
-    const author = flip(r.author);
-    const key = `${norm(r.title)}|${surname(r.author)}`;
-    if (!map.has(key)) { map.set(key, { title: r.title, author, formats: [] }); order.push(key); }
-    map.get(key)!.formats.push({ ...r, author });
   }
 
   const qq = norm(usedQ);
@@ -441,6 +465,49 @@ Deno.serve(async (req) => {
     /\b(unofficial|guide|companion|recipes|cookbook|trivia|quiz|workbook|summary|study guide|fan guide|tribute guide|world of|encyclopedia|analysis)\b/i.test(title);
   const tkey = (s?: string) => norm(s).replace(/^(the|a|an) /, "");
   const coreTitle = (s?: string) => tkey(String(s ?? "").split(":")[0]);
+
+  const order: string[] = [];
+  const map = new Map<string, { title: string; author?: string; cover?: string; year?: number; formats: R[] }>();
+  const seenCore = new Set<string>();
+  for (const r of [...lib, ...bk, ...ab]) {
+    const author = flip(r.author);
+    const key = `${norm(r.title)}|${surname(r.author)}`;
+    if (!map.has(key)) {
+      map.set(key, { title: r.title, author, formats: [] });
+      order.push(key);
+      seenCore.add(`${coreTitle(r.title)}|${surname(r.author)}`);
+    }
+    map.get(key)!.formats.push({ ...r, author });
+  }
+
+  for (const r of gr) {
+    const aWords = new Set(norm(r.author).split(" "));
+    if (!qq2.length || !qq2.every((t) => aWords.has(t))) continue;
+    const ck = `${coreTitle(r.title)}|${surname(r.author)}`;
+    const key = `${norm(r.title)}|${surname(r.author)}`;
+    if (seenCore.has(ck) || map.has(key)) continue;
+    seenCore.add(ck);
+    map.set(key, { title: r.title, author: r.author, cover: r.cover, year: r.year, formats: [] });
+    order.push(key);
+  }
+
+  for (const sp of spo) {
+    const n = norm(sp.title), a = norm(sp.author);
+    if (!qq2.length || !qq2.every((t) => n.includes(t) || a.includes(t))) continue;
+    const ck = `${coreTitle(sp.title)}|${surname(sp.author)}`;
+    const key = `${norm(sp.title)}|${surname(sp.author)}`;
+    const alreadyInMap = seenCore.has(ck) || map.has(key) || order.some((k) => {
+      const w = map.get(k)!;
+      const titleMatch = norm(sp.title).includes(norm(w.title)) || norm(w.title).includes(norm(sp.title));
+      const authorMatch = !sp.author || !w.author || surname(sp.author) === surname(w.author);
+      return titleMatch && authorMatch;
+    });
+    if (alreadyInMap) continue;
+    seenCore.add(ck);
+    map.set(key, { title: sp.title, author: sp.author, cover: sp.cover, year: sp.year, formats: [sp] });
+    order.push(key);
+  }
+
   let primaryAuthor = "";
   for (const key of order) {
     const w = map.get(key)!;
@@ -491,6 +558,7 @@ Deno.serve(async (req) => {
   const works = await Promise.all(keys.map(async ({ key, s }) => {
     const w = map.get(key)!;
     for (const sp of spo) {
+      if (w.formats.some((f) => f.source === "spotify" && f.id === sp.id)) continue;
       const titleMatch = norm(sp.title).includes(norm(w.title)) || norm(w.title).includes(norm(sp.title));
       const authorMatch = !sp.author || !w.author || surname(sp.author) === surname(w.author);
       if (titleMatch && authorMatch) w.formats.push(sp);
@@ -502,9 +570,9 @@ Deno.serve(async (req) => {
     const borrowable = formats.some((f) => f.rank === "borrow_now");
     const status = borrowable ? "borrow_now" : formats.some((f) => f.rank === "hold") ? "library_hold" : "buy_used";
     const meta = await olMeta(w.title, w.author);
-    const cover = formats.find((f) => f.cover)?.cover ?? meta.cover;
+    const cover = formats.find((f) => f.cover)?.cover ?? meta.cover ?? w.cover;
     const years = formats.map((f) => f.year).filter((y): y is number => !!y);
-    const year = meta.year ?? (years.length ? Math.min(...years) : undefined);
+    const year = meta.year ?? (years.length ? Math.min(...years) : w.year);
     const series = formats.find((f) => f.series)?.series;
     const description = formats.find((f) => f.description)?.description;
     return { title: w.title, author: w.author, year, series, cover, description, status, formats, used: borrowable ? null : usedLinks(w.title, w.author), _s: s };
