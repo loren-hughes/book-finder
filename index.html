@@ -1109,18 +1109,33 @@ function unwatchAuthor(id,btn){
 if(btn){btn.disabled=true;btn.textContent="…"}
 apiFetch(ALERTS+"?action=unwatch_author",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})})
 .then(function(r){return r.json()}).then(function(){alertsLoad(true)}).catch(function(){if(btn){btn.disabled=false;btn.textContent="×"}})}
+function dismissAlert(id,row,bn){
+if(!id){if(row)row.remove();if(bn&&!bn.children.length)bn.hidden=true;return}
+apiFetch(ALERTS+"?action=dismiss",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})})
+.then(function(r){return r.json()}).then(function(){
+if(row)row.remove();
+if(bn&&!bn.children.length)bn.hidden=true;
+alertsLoad(true)}).catch(function(){})}
 function showAlertBanner(finds){
 if(!finds||!finds.length)return;
 var bn=$("banner");if(!bn)return;
-var msg=finds.map(function(f){return f.kind==="book_found"?("Now in library: "+f.title):("New from "+f.author+": "+f.title)}).join(" · ");
-bn.textContent="🔔 "+msg;bn.style.color="var(--ok)";bn.hidden=false}
+bn.textContent="";bn.style.color="var(--ok)";bn.hidden=false;
+finds.forEach(function(f){
+var row=el("div");row.style.display="flex";row.style.alignItems="center";row.style.gap="8px";row.style.flexWrap="wrap";row.style.marginBottom="4px";
+var label=f.kind==="book_found"?("🔔 Now in library: "+f.title+(f.author?" ("+f.author+")":"")):("🔔 New from "+f.author+": "+f.title);
+var btn=el("button","lnk",label);btn.type="button";btn.style.textAlign="left";btn.style.fontWeight="600";
+btn.onclick=function(){setView("main");search((f.title+" "+(f.author||"")).trim());window.scrollTo(0,0)};
+row.appendChild(btn);
+if(f.id){var x=el("button","ibtn","×");x.type="button";x.title="Dismiss alert";x.onclick=function(){dismissAlert(f.id,row,bn)};row.appendChild(x)}
+bn.appendChild(row)})}
 function alertsLoad(skipAuto){
 apiFetch(ALERTS+"?action=list").then(function(r){return r.json()}).then(function(d){
 alertsData={books:d.books||[],authors:d.authors||[],vapidPublic:d.vapidPublic||"",pushCount:d.pushCount||0};
 updateViewOpts();
 if(!$("v-alerts").hidden)renderAlerts();
 var found=(alertsData.books||[]).filter(function(b){return b.status==="found"||b.status==="new_release"});
-if(found.length){showAlertBanner(found.map(function(b){return {kind:b.status==="found"?"book_found":"author_new_book",title:b.title,author:b.author}}))}
+if(found.length){showAlertBanner(found.map(function(b){return {id:b.id,kind:b.status==="found"?"book_found":"author_new_book",title:b.title,author:b.author}}))}
+else{var bn=$("banner");if(bn&&bn.textContent.indexOf("🔔")>-1)bn.hidden=true}
 var last=0;try{last=parseInt(localStorage.getItem("bf_alerts_t")||"0",10)}catch(e){}
 if(!skipAuto&&((alertsData.books||[]).length||(alertsData.authors||[]).length)&&Date.now()-last>21600000){alertsCheck(true)}
 }).catch(function(){})}

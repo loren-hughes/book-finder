@@ -32,8 +32,16 @@ const sameWork = (t1?: string, a1?: string, t2?: string, a2?: string) => {
   return !s1 || !s2 || s1 === s2;
 };
 
+const isLikelyNonEnglish = (title?: string) => {
+  const s = (title ?? "").trim();
+  if (!s) return false;
+  if (/[áéíóúüñ¿¡ãõçőűàèìòùâêîôûäöß]/i.test(s)) return true;
+  if (/\b(guia|para|del|las|los|una|como|exorcismo|minha|melhor|amiga|apoyo|matar|vampiros|edicion|espanol|traduction|ausgabe)\b/i.test(norm(s))) return true;
+  return false;
+};
+
 async function fetchAppleBooks(q: string) {
-  const r = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&limit=25`, { signal: AbortSignal.timeout(7000) });
+  const r = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&country=us&lang=en_us&limit=25`, { signal: AbortSignal.timeout(7000) });
   if (!r.ok) return [];
   const j = await r.json();
   return (j.results ?? []).map((i: any) => ({
@@ -198,6 +206,14 @@ Deno.serve(async (req) => {
     return out({ ok: true });
   }
 
+  if (action === "dismiss") {
+    const id = String(body.id ?? url.searchParams.get("id") ?? "").trim();
+    if (!id) return out({ error: "id required" }, 400);
+    const { error } = await sb.from("watch_books").update({ status: "dismissed" }).eq("id", id);
+    if (error) return out({ error: error.message }, 500);
+    return out({ ok: true });
+  }
+
   if (action === "watch_author") {
     const author = String(body.author ?? url.searchParams.get("author") ?? "").trim();
     if (!author) return out({ error: "author required" }, 400);
@@ -239,13 +255,14 @@ Deno.serve(async (req) => {
           await sb.from("watch_books").update({
             status: "found", found_formats: fmts, last_checked_at: now, notified_at: now,
           }).eq("id", b.id);
-          newFinds.push({ kind: "book_found", title: b.title, author: b.author, formats: fmts });
+          newFinds.push({ id: b.id, kind: "book_found", title: b.title, author: b.author, formats: fmts });
         } else {
           await sb.from("watch_books").update({ last_checked_at: now }).eq("id", b.id);
         }
       }
     }
 
+    const cutoff = new Date(Date.now() - 90 * 86400e3).toISOString().slice(0, 10);
     for (const a of authors ?? []) {
       const items = await fetchAppleBooks(a.author);
       const sn = surname(a.author);
@@ -255,15 +272,17 @@ Deno.serve(async (req) => {
         const nt = norm(it.title);
         if (!nt || known.has(nt)) continue;
         known.add(nt);
+        if (isLikelyNonEnglish(it.title)) continue;
+        if (it.releaseDate && it.releaseDate < cutoff) continue;
         const qn = `${nt}|${sn}`;
         const fmts = await checkLibraryFormats(it.title, a.author);
         const status = fmts.length ? "found" : "new_release";
-        await sb.from("watch_books").upsert({
+        const { data: upserted } = await sb.from("watch_books").upsert({
           title: it.title, author: a.author, query_norm: qn, release_date: it.releaseDate ?? null,
           cover: it.cover ?? null, status, found_formats: fmts.length ? fmts : null,
           last_checked_at: now, notified_at: now,
-        }, { onConflict: "query_norm" });
-        newFinds.push({ kind: "author_new_book", title: it.title, author: a.author, releaseDate: it.releaseDate, inLibrary: fmts.length > 0 });
+        }, { onConflict: "query_norm" }).select("id").maybeSingle();
+        newFinds.push({ id: upserted?.id, kind: "author_new_book", title: it.title, author: a.author, releaseDate: it.releaseDate, inLibrary: fmts.length > 0 });
       }
       await sb.from("watch_authors").update({ known_titles: [...known], last_checked_at: now }).eq("id", a.id);
     }
