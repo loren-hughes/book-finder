@@ -315,6 +315,18 @@ Deno.serve(async (req) => {
     return out({ status: r.status, id, body: r.body.slice(0, 1500) });
   }
 
+  const extractShelfItemIds = (j: any): Map<string, string> => {
+    const map = new Map<string, string>();
+    const shelvesObj = j?.entities?.shelves ?? {};
+    for (const userShelves of Object.values(shelvesObj) as any[]) {
+      if (!userShelves || typeof userShelves !== "object") continue;
+      for (const si of Object.values(userShelves) as any[]) {
+        if (si?.metadataId && si?.id) map.set(String(si.metadataId), String(si.id));
+      }
+    }
+    return map;
+  };
+
   if (action === "forlater_list") {
     const hp = await getHoldsPageWithAccount(s);
     const userId = hp.st?.auth?.currentUserId ?? getAccountId(hp);
@@ -333,12 +345,15 @@ Deno.serve(async (req) => {
         if (pg === 1) return out({ error: "shelves invalid json", body: r.body.slice(0, 500) }, 502);
         break;
       }
+      const shelfByMeta = extractShelfItemIds(j);
       const bibs = j.entities?.bibs ?? {};
       const pageItems = Object.values(bibs).map((bib: any) => {
         const b = bib?.briefInfo;
         const av = bib?.availability;
+        const bibId = bib?.id ?? b?.id;
         return {
-          id: bib?.id ?? b?.id,
+          id: bibId,
+          shelfItemId: bibId ? shelfByMeta.get(String(bibId)) : undefined,
           title: b?.title,
           author: b?.authors?.[0],
           format: b?.format,
@@ -404,14 +419,28 @@ Deno.serve(async (req) => {
 
   if (action === "forlater_remove") {
     const id = url.searchParams.get("id") ?? "";
-    const shelfItemId = url.searchParams.get("shelfItemId") ?? "";
+    let shelfItemId = url.searchParams.get("shelfItemId") ?? "";
     if (!/^S\d+C\d+$/.test(id) && !shelfItemId) return out({ error: "id or shelfItemId required" }, 400);
     const hp = await getHoldsPageWithAccount(s);
     const userId = hp.st?.auth?.currentUserId ?? getAccountId(hp);
     if (!userId) return out({ error: "no user id" }, 502);
-    const payload: any = { userId };
+    if (!shelfItemId && id) {
+      for (let pg = 1; pg <= 10; pg++) {
+        const sr = await gw(s, "GET", `/libraries/multcolib/shelves/for_later?userId=${encodeURIComponent(String(userId))}&limit=50&page=${pg}`);
+        if (sr.status < 200 || sr.status >= 300) break;
+        let sj: any;
+        try { sj = JSON.parse(sr.body); } catch { break; }
+        const found = extractShelfItemIds(sj).get(id);
+        if (found) { shelfItemId = found; break; }
+        const pag = sj.shelves?.for_later?.pagination ?? sj.shelves?.pagination;
+        const pages = pag?.pages;
+        const bibCount = Object.keys(sj.entities?.bibs ?? {}).length;
+        if (pages ? pg >= pages : bibCount < 50) break;
+      }
+    }
+    if (!shelfItemId) return out({ error: "shelfItemId not found on For Later shelf" }, 404);
+    const payload: any = { userId, shelfItemIds: [shelfItemId] };
     if (id) payload.metadataIds = [id];
-    if (shelfItemId) payload.shelfItemIds = [shelfItemId];
     const r = await gw(s, "DELETE", "/libraries/multcolib/shelves/for_later", JSON.stringify(payload));
     return out({ status: r.status, body: r.body.slice(0, 1500) });
   }
