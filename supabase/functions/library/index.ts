@@ -86,8 +86,8 @@ async function page(s: Session, p: string, qs = "") {
 }
 
 async function gw(s: Session, method: string, path: string, body?: string) {
-  const token = s.jar.get("bc_access_token") ?? s.authToken ?? "";
-  const sid = s.jar.get("session_id") ?? s.sessionId ?? "";
+  const token = s.jar.get("bc_access_token") || s.authToken || "";
+  const sid = s.jar.get("session_id") || s.sessionId || "";
   const sep = path.includes("?") ? "&" : "?";
   const r = await fetch(`${GW}${path}${sep}locale=en-US`, {
     method, body, signal: AbortSignal.timeout(15000),
@@ -439,9 +439,15 @@ Deno.serve(async (req) => {
       }
     }
     if (!shelfItemId) return out({ error: "shelfItemId not found on For Later shelf" }, 404);
+    if (!s.jar.get("bc_access_token") && !s.authToken) await page(s, "shelves/for_later");
     const payload: any = { userId, shelfItemIds: [shelfItemId] };
     if (id) payload.metadataIds = [id];
-    const r = await gw(s, "DELETE", "/libraries/multcolib/shelves/for_later", JSON.stringify(payload));
+    let r = await gw(s, "DELETE", "/libraries/multcolib/shelves/for_later", JSON.stringify(payload));
+    if (r.status === 401) {
+      await page(s, "shelves/for_later");
+      if (!s.jar.get("bc_access_token") && !s.authToken) await page(s, "checkedout");
+      r = await gw(s, "DELETE", "/libraries/multcolib/shelves/for_later", JSON.stringify(payload));
+    }
     return out({ status: r.status, body: r.body.slice(0, 1500) });
   }
 
