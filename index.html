@@ -420,7 +420,10 @@ tt.onclick=toggleDesc;ib.onclick=toggleDesc;
 acts.appendChild(ib);acts.appendChild(sbw);acts.appendChild(rb);
 trow.appendChild(tt);trow.appendChild(acts);
 tx.appendChild(trow);var byRow=el("div","by");byRow.style.display="flex";byRow.style.flexWrap="wrap";byRow.style.gap="6px";byRow.style.alignItems="center";
-byRow.appendChild(document.createTextNode([w.author||"Unknown author",w.year,w.series].filter(Boolean).join(" · ")));
+var byMeta=el("span");var byRest=[w.year,w.series].filter(Boolean).join(" · ");
+if(w.author){var al=el("button","lnk",w.author);al.type="button";al.title="See other books by "+w.author;al.onclick=function(){search(w.author);window.scrollTo(0,0)};byMeta.appendChild(al);if(byRest)byMeta.appendChild(document.createTextNode(" · "+byRest))}
+else{byMeta.textContent=["Unknown author",byRest].filter(Boolean).join(" · ")}
+byRow.appendChild(byMeta);
 if(w.author){var fa=el("button","ibtn",isAuthorWatched(w.author)?"Following ✓":"🔔 Follow author");fa.type="button";fa.style.fontSize="0.75rem";fa.style.padding="1px 7px";if(isAuthorWatched(w.author)){fa.classList.add("on");fa.disabled=true}fa.onclick=function(){watchAuthor(w.author,fa)};byRow.appendChild(fa)}
 tx.appendChild(byRow);
 var slot=el("div","marks");tx.appendChild(slot);var card={w:w,slot:slot,holdBtn:null};cards.push(card);
@@ -1066,7 +1069,7 @@ var main=el("div","rmain");main.style.cursor="default";
 var cv=el("div","cv rcv","📖");main.appendChild(cv);setCover(cv,{title:u.title,author:u.author,cover:u.cover});
 var t=el("span");t.appendChild(document.createTextNode(u.title));
 var rel=u.releaseDate?("Releases "+dueTxt(u.releaseDate)+(u.releaseDate.slice(0,4)>String(new Date().getFullYear())?" "+u.releaseDate.slice(0,4):"")):"";
-t.appendChild(el("small","",[u.author,rel].filter(Boolean).join(" · ")));
+if(u.author||rel){var sub=el("small");if(u.author){var al=el("button","lnk",u.author);al.type="button";al.style.fontSize="inherit";al.title="See other books by "+u.author;al.onclick=function(e){e.stopPropagation();search(u.author);window.scrollTo(0,0)};sub.appendChild(al);if(rel)sub.appendChild(document.createTextNode(" · "+rel))}else{sub.textContent=rel}t.appendChild(sub)}
 main.appendChild(t);
 var rr=el("span","rright");rr.style.flexWrap="wrap";rr.style.justifyContent="flex-end";
 var ds=el("div","desc");ds.hidden=true;if(u.description)ds.textContent=u.description;
