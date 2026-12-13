@@ -127,6 +127,33 @@ async function getHoldsPageWithAccount(s: Session) {
   return hp;
 }
 
+async function getDigitalEmail(s: Session, hp: { st: any; html: string }, accountId: unknown): Promise<string> {
+  const extract = (st: any, html: string) => {
+    const accs = st?.entities?.accounts ?? {};
+    const byId = accs[String(accountId)]?.digitalNotificationEmail;
+    if (byId) return String(byId);
+    const first = (Object.values(accs) as any[])[0]?.digitalNotificationEmail;
+    if (first) return String(first);
+    return html.match(/"digitalNotificationEmail"\s*:\s*"([^"]+)"/)?.[1] ?? "";
+  };
+  let email = extract(hp.st, hp.html);
+  if (email) return email;
+  try {
+    const r = await gw(s, "GET", `/libraries/multcolib/accounts/${encodeURIComponent(String(accountId))}`);
+    if (r.status >= 200 && r.status < 300) {
+      const j = JSON.parse(r.body);
+      email = extract(j, r.body) || String(j?.account?.digitalNotificationEmail ?? j?.digitalNotificationEmail ?? "");
+      if (email) return email;
+    }
+  } catch (_) { /* fall through */ }
+  try {
+    const ap = await page(s, "account");
+    email = extract(ap.st, ap.html);
+    if (email) return email;
+  } catch (_) { /* fall through */ }
+  return Deno.env.get("LIBRARY_EMAIL") ?? "";
+}
+
 async function findBiblioId(q: string, wantKind: string, digitalOnly = false): Promise<{ id: string; seen: string[] }> {
   const trySearch = async (fmtParam: string) => {
     const sr = await fetch(`${BASE}/v2/search?query=${encodeURIComponent(q)}&searchType=smart&locale=en-US${fmtParam}`, {
@@ -252,13 +279,19 @@ Deno.serve(async (req) => {
     const accountId = getAccountId(hp);
     if (!accountId) return out({ error: "no account id" }, 502);
     const isBorrow = action === "digital_borrow";
+    const email = isBorrow ? "" : (url.searchParams.get("email") || await getDigitalEmail(s, hp, accountId));
     const payload = isBorrow
       ? { accountId, metadataId: id, materialType: "DIGITAL" }
-      : { accountId, metadataId: id, materialType: "DIGITAL", enableSingleClickHolds: false, materialParams: { errorMessageLocale: "en-US" } };
+      : { accountId, metadataId: id, materialType: "DIGITAL", enableSingleClickHolds: false, materialParams: { ...(email ? { email } : {}), errorMessageLocale: "en-US" } };
     const r = await gw(s, "POST", isBorrow ? "/libraries/multcolib/checkouts" : "/libraries/multcolib/holds", JSON.stringify(payload));
     await sb.from("hold_log").insert({
       metadata_id: id,
-      request: { action, ...payload, accountId: "(hidden)" },
+      request: {
+        action,
+        ...payload,
+        accountId: "(hidden)",
+        ...(isBorrow ? {} : { materialParams: { ...payload.materialParams, ...(email ? { email: "(hidden)" } : {}) }, hasEmail: !!email }),
+      },
       status: r.status,
       response: r.body.slice(0, 2000),
     });
