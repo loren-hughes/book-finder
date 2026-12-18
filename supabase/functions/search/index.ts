@@ -111,12 +111,30 @@ async function spotify(q: string): Promise<R[]> {
     }));
 }
 
+function isLikelyNonEnglish(title?: string, description?: string): boolean {
+  const t = clean(title) ?? "";
+  const d = clean(description) ?? "";
+  const both = `${t} ${d}`;
+  if (/[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0E00-\u0E7F\u0370-\u03FF\u0590-\u05FF]/.test(both)) return true;
+  if (/[¿¡ãõçőűäößøåæœłžščřďťňěėįųūāēīō]/i.test(t)) return true;
+  if (/[áéíóúüñàèìòùâêîôû]/i.test(t) && /\b(el|la|los|las|del|una|para|il|lo|gli|le|della|les|des|une|dans|avec|pour|der|die|das|ein|eine|und|mit|für|não|uma|het|een|van|voor|og|och|ja|és|egy)\b/i.test(t)) return true;
+  if (d.length >= 30) {
+    const dl = d.toLowerCase();
+    const enMatches = (dl.match(/\b(the|and|of|in|to|is|that|with|for|as|was|his|her|it|from|by|this|are|be|at|an|on|not|but|have|has|had|which|their|they|she|he|you|who|will|would|into|about|more|when|one|all|out|can|there)\b/g) || []).length;
+    const fxMatches = (dl.match(/\b(el|los|las|del|una|uno|unos|unas|para|por|como|más|pero|entre|sobre|hasta|sin|sus|novela|historia|edición|le|les|des|du|une|dans|avec|pour|sur|qui|est|son|ses|cette|aux|roman|auteur|édition|il|lo|gli|della|dei|delle|nel|nella|che|suo|sua|sono|più|romanzo|storia|der|die|das|den|dem|des|ein|eine|einer|eines|und|mit|für|auf|von|aus|ist|sind|sich|nicht|als|auch|noch|geschichte|ausgabe|os|dos|das|um|uma|com|em|não|seu|sua|mais|história|het|een|van|en|op|met|voor|door|zijn|haar|uit|niet|ook|maar|verhaal|og|det|som|til|med|av|på|fra|ett|och|att|är|har|inte|ikke|för|forfatter|författare|ja|ei|että|se|hän|kun|niin|mutta|joka|olla|myös|sekä|romaani|suomeksi|és|egy|hogy|nem|az|aki|már|még|vagy|mint|regény|się|nie|jest|że|jak|ale|przez|dla|oraz)\b/g) || []).length;
+    if (fxMatches >= 3 && fxMatches > enMatches) return true;
+  }
+  const nt = t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/\b(guia|para|del|las|los|una|como|edicion|espanol|traduction|ausgabe|signor|signora|senor|senora)\b/i.test(nt)) return true;
+  return false;
+}
+
 async function appleBooks(q: string): Promise<R[]> {
-  const res = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&limit=20`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`https://itunes.apple.com/search?term=${E(q)}&entity=ebook&country=us&lang=en_us&limit=25`, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) return [];
   const j = await res.json();
   return (j.results ?? [])
-    .filter((i: any) => i?.trackName && String(i.artistName ?? "").split(",").length <= 3)
+    .filter((i: any) => i?.trackName && String(i.artistName ?? "").split(",").length <= 3 && !isLikelyNonEnglish(i.trackName, i.description))
     .map((i: any) => ({
       source: "apple",
       title: String(i.trackName).trim(),
@@ -598,6 +616,7 @@ Deno.serve(async (req) => {
     .filter((r) => {
       const k = `${coreTitle(r.title)}|${surname(r.author)}`;
       if (ownedKeys.has(k)) return false;
+      if (isLikelyNonEnglish(r.title, r.description)) return false;
       if (!includeRead && isRead(r)) return false;
       const n = norm(r.title), a = norm(r.author);
       const matchesQ = qq2.every((t) => n.includes(t) || a.includes(t));

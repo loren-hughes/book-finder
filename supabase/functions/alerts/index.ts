@@ -32,11 +32,23 @@ const sameWork = (t1?: string, a1?: string, t2?: string, a2?: string) => {
   return !s1 || !s2 || s1 === s2;
 };
 
-const isLikelyNonEnglish = (title?: string) => {
-  const s = (title ?? "").trim();
-  if (!s) return false;
-  if (/[áéíóúüñ¿¡ãõçőűàèìòùâêîôûäöß]/i.test(s)) return true;
-  if (/\b(guia|para|del|las|los|una|como|exorcismo|minha|melhor|amiga|apoyo|matar|vampiros|edicion|espanol|traduction|ausgabe)\b/i.test(norm(s))) return true;
+const cleanHtml = (s?: string) => (s ?? "").replace(/<[^>]+>/g, " ").replace(/&[a-z0-9#]+;/gi, " ").replace(/\s+/g, " ").trim();
+
+const isLikelyNonEnglish = (title?: string, description?: string) => {
+  const t = cleanHtml(title);
+  const d = cleanHtml(description);
+  const both = `${t} ${d}`;
+  if (/[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0E00-\u0E7F\u0370-\u03FF\u0590-\u05FF]/.test(both)) return true;
+  if (/[¿¡ãõçőűäößøåæœłžščřďťňěėįųūāēīō]/i.test(t)) return true;
+  if (/[áéíóúüñàèìòùâêîôû]/i.test(t) && /\b(el|la|los|las|del|una|para|il|lo|gli|le|della|les|des|une|dans|avec|pour|der|die|das|ein|eine|und|mit|für|não|uma|het|een|van|voor|og|och|ja|és|egy)\b/i.test(t)) return true;
+  if (d.length >= 30) {
+    const dl = d.toLowerCase();
+    const enMatches = (dl.match(/\b(the|and|of|in|to|is|that|with|for|as|was|his|her|it|from|by|this|are|be|at|an|on|not|but|have|has|had|which|their|they|she|he|you|who|will|would|into|about|more|when|one|all|out|can|there)\b/g) || []).length;
+    const fxMatches = (dl.match(/\b(el|los|las|del|una|uno|unos|unas|para|por|como|más|pero|entre|sobre|hasta|sin|sus|novela|historia|edición|le|les|des|du|une|dans|avec|pour|sur|qui|est|son|ses|cette|aux|roman|auteur|édition|il|lo|gli|della|dei|delle|nel|nella|che|suo|sua|sono|più|romanzo|storia|der|die|das|den|dem|des|ein|eine|einer|eines|und|mit|für|auf|von|aus|ist|sind|sich|nicht|als|auch|noch|geschichte|ausgabe|os|dos|das|um|uma|com|em|não|seu|sua|mais|história|het|een|van|en|op|met|voor|door|zijn|haar|uit|niet|ook|maar|verhaal|og|det|som|til|med|av|på|fra|ett|och|att|är|har|inte|ikke|för|forfatter|författare|ja|ei|että|se|hän|kun|niin|mutta|joka|olla|myös|sekä|romaani|suomeksi|és|egy|hogy|nem|az|aki|már|még|vagy|mint|regény|się|nie|jest|że|jak|ale|przez|dla|oraz)\b/g) || []).length;
+    if (fxMatches >= 3 && fxMatches > enMatches) return true;
+  }
+  const nt = norm(t);
+  if (/\b(guia|para|del|las|los|una|como|exorcismo|minha|melhor|amiga|apoyo|matar|vampiros|edicion|espanol|traduction|ausgabe|signor|signora|senor|senora)\b/i.test(nt)) return true;
   return false;
 };
 
@@ -47,11 +59,12 @@ async function fetchAppleBooks(q: string) {
   return (j.results ?? []).map((i: any) => ({
     title: String(i.trackName ?? "").trim(),
     author: String(i.artistName ?? "").trim(),
+    description: i.description ? String(i.description) : undefined,
     releaseDate: i.releaseDate ? String(i.releaseDate).slice(0, 10) : undefined,
     cover: i.artworkUrl100 ? String(i.artworkUrl100).replace("100x100bb", "300x300bb") : undefined,
     url: i.trackViewUrl,
     multiAuthor: String(i.artistName ?? "").split(",").length > 3,
-  })).filter((x: any) => x.title);
+  })).filter((x: any) => x.title && !isLikelyNonEnglish(x.title, x.description));
 }
 
 async function checkLibraryFormats(title: string, author?: string) {
@@ -272,7 +285,7 @@ Deno.serve(async (req) => {
         const nt = norm(it.title);
         if (!nt || known.has(nt)) continue;
         known.add(nt);
-        if (isLikelyNonEnglish(it.title)) continue;
+        if (isLikelyNonEnglish(it.title, it.description)) continue;
         if (it.releaseDate && it.releaseDate < cutoff) continue;
         const qn = `${nt}|${sn}`;
         const fmts = await checkLibraryFormats(it.title, a.author);
