@@ -317,18 +317,29 @@ function olDesc(w,done){
 var au=firstLast(w.author);
 fetch("https://openlibrary.org/search.json?limit=1&fields=key&title="+E(w.title)+(au?"&author="+E(au):"")).then(function(r){return r.json()}).then(function(j){var k=j.docs&&j.docs[0]&&j.docs[0].key;if(!k)throw 0;return fetch("https://openlibrary.org"+k+".json")}).then(function(r){return r.json()}).then(function(d){var t=d.description;if(t&&t.value)t=t.value;done(t?String(t).trim():"")}).catch(function(){done("")})}
 function libbyId(w){var fs=(w&&w.formats)||[];for(var i=0;i<fs.length;i++){var m=/overdrive\.com\/media\/(\d+)/.exec(fs[i].url||"");if(m)return m[1]}return ""}
-function thunderDesc(w,done){
+function mediaDesc(id){return fetch("https://thunder.api.overdrive.com/v2/media/"+id+"?x-client-id=dewey").then(function(r){return r.json()}).then(function(j){return htmlText(j.fullDescription||j.description||"")})}
+function bestDesc(a,b){if(!a)return b||"";if(!b)return a;var at=/(\.\.\.|…)\s*$/.test(a),bt=/(\.\.\.|…)\s*$/.test(b);if(at!==bt)return at?b:a;return b.length>a.length?b:a}
+function thunderDesc(w,fb,done){
 var q=(w.title+" "+firstLast(w.author)).trim();
 fetch("https://thunder.api.overdrive.com/v2/libraries/multcolib/media?query="+E(q)+"&perPage=5&page=1&x-client-id=dewey").then(function(r){return r.json()}).then(function(j){
-var items=j.items||[],t="";
-for(var i=0;i<items.length;i++){if(same(w.title,w.author,items[i].title,items[i].firstCreatorName)){t=htmlText(items[i].fullDescription||items[i].description||"");if(t)break}}
-if(t)done(t);else olDesc(w,done)}).catch(function(){olDesc(w,done)})}
+var items=j.items||[],hit=null;
+for(var i=0;i<items.length;i++){if(same(w.title,w.author,items[i].title,items[i].firstCreatorName)){hit=items[i];break}}
+if(!hit)throw 0;
+var snip=htmlText(hit.fullDescription||hit.description||"");
+if(hit.fullDescription&&snip&&!/(\.\.\.|…)\s*$/.test(snip))return snip;
+return mediaDesc(hit.id).then(function(t){return bestDesc(snip,t)},function(){return snip})
+}).then(function(t){
+var pick=bestDesc(fb,t);
+if(pick&&!/(\.\.\.|…)\s*$/.test(pick))done(pick);
+else olDesc(w,function(ol){done(bestDesc(pick,ol))})
+}).catch(function(){
+if(fb&&!/(\.\.\.|…)\s*$/.test(fb)&&!(fb.length>=495&&fb.length<=500))done(fb);
+else olDesc(w,function(ol){done(bestDesc(fb,ol))})})}
 function fullDesc(w,done){
-var d=w&&w.description?htmlText(w.description):"";
-if(d){done(d);return}
+var fb=w&&w.description?htmlText(w.description):"";
 var id=libbyId(w);
-if(!id){thunderDesc(w,done);return}
-fetch("https://thunder.api.overdrive.com/v2/media/"+id+"?x-client-id=dewey").then(function(r){return r.json()}).then(function(j){var t=htmlText(j.fullDescription||j.description||"");if(t)done(t);else thunderDesc(w,done)}).catch(function(){thunderDesc(w,done)})}
+if(!id){thunderDesc(w,fb,done);return}
+mediaDesc(id).then(function(t){var pick=bestDesc(fb,t);if(pick&&!/(\.\.\.|…)\s*$/.test(pick))done(pick);else thunderDesc(w,pick,done)}).catch(function(){thunderDesc(w,fb,done)})}
 function link(t,u){var a=el("a","",t);a.href=safeUrl(u);a.target="_blank";a.rel="noopener";return a}
 function priceRow(name,sub,price,url){
 var a=el("a","fmt");a.href=safeUrl(url);a.target="_blank";a.rel="noopener";
@@ -423,7 +434,7 @@ var alreadyRead=isReadBook(w.title,w.author);
 if(alreadyRead){rb.hidden=true}
 rb.onclick=function(){markAsRead(w.title,w.author,rb)};
 var ds=el("div","desc");ds.hidden=true;
-var loaded=!!w.description&&!/(\.\.\.|…)\s*$/.test(w.description);
+var loaded=!!w.description&&w.description.length<490&&!/(\.\.\.|…)\s*$/.test(w.description);
 if(w.description){ds.textContent=w.description;tt.title=w.description}
 function toggleDesc(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);if(!ds.hidden&&!loaded){loaded=true;var keep=ds.textContent;if(!keep)ds.textContent="Loading…";fullDesc(w,function(t){ds.textContent=t||keep||"No description found."})}}
 tt.onclick=toggleDesc;ib.onclick=toggleDesc;
