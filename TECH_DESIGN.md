@@ -117,7 +117,7 @@ sequenceDiagram
 | `history` | Scrape `/v2/recently_returned` + `GET /libraries/multcolib/shelves/completed` | Returns previously borrowed/completed items (`Borrowed before` badge on Search and *For Later* rows, cached 30 min in `bf_hist`). |
 
 ### 4.3 `ask` & `scan` ([`ask/index.ts`](supabase/functions/ask/index.ts), [`scan/index.ts`](supabase/functions/scan/index.ts))
-- Both call Google Gemini Interactions API (`v1beta/interactions`) with structured JSON output and automatic model fallback (`gemini-3.5-flash-lite` → `3.8-flash` → `3.7-flash` → `3.6-flash`) on `429`/`503`/`404`/timeout.
+- Both call Google Gemini Interactions API (`v1/interactions`, `Api-Revision: 2026-05-20`) with `thinking_level: "low"`, structured JSON output (`response_format: { type: "text", mime_type: "application/json", schema }`), and automatic model fallback (`gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-4-neon` → `gemini-3.6-flash` → `gemini-3.8-flash`) on demand spikes or timeouts.
 - `scan` accepts up to 6 base64 images (JPEG/PNG/WebP/GIF, ≤5 MB each) from client-side canvas downscaling (`max 1400px`, JPEG 0.82) or iOS Shortcut redirect (`redirect=1`).
 - `ask` filters out `exclude` + Goodreads `read`, then checks Libby and Multnomah print availability in parallel.
 

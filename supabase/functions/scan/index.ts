@@ -6,7 +6,7 @@ const authOk = (k: string | null) => {
 
 const H = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" };
 const APP_URL = Deno.env.get("APP_URL") ?? "https://8jdy5vhpx47w.ample.run/";
-const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"];
+const MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-3.6-flash", "gemini-3.8-flash"];
 const out = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: H });
 
 type BookRef = { title: string; author?: string };
@@ -19,9 +19,10 @@ function cleanB64(raw: string): { data: string; mime: string } {
 
 function extractText(resp: any): string {
   if (typeof resp?.output_text === "string" && resp.output_text.trim()) return resp.output_text;
-  const outputs = resp?.outputs ?? resp?.steps ?? [];
+  const outputs = resp?.steps ?? resp?.outputs ?? [];
   for (let i = outputs.length - 1; i >= 0; i--) {
     const item = outputs[i];
+    if (item?.type && item.type !== "model_output") continue;
     if (typeof item?.text === "string" && item.text.trim()) return item.text;
     const content = item?.content;
     if (Array.isArray(content)) {
@@ -37,7 +38,7 @@ async function callGemini(apiKey: string, input: any[]) {
   const errs: string[] = [];
   for (const model of MODELS) {
     try {
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
         method: "POST",
         headers: {
           "x-goog-api-key": apiKey,
@@ -46,42 +47,43 @@ async function callGemini(apiKey: string, input: any[]) {
         },
         body: JSON.stringify({
           model,
+          store: false,
           input,
-          response_mime_type: "application/json",
+          generation_config: { thinking_level: "low" },
           response_format: {
-            type: "object",
-            properties: {
-              books: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    title: { type: "string" },
-                    author: { type: "string" },
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                books: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      title: { type: "string" },
+                      author: { type: "string" },
+                    },
+                    required: ["title"],
                   },
-                  required: ["title"],
                 },
               },
+              required: ["books"],
             },
-            required: ["books"],
           },
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(20000),
       });
       const resp = await r.json();
       if (r.ok) return resp;
       const msg = resp?.error?.message || `gemini ${r.status}`;
       errs.push(`${model}: ${msg}`);
-      if (r.status === 429 || r.status === 503 || r.status === 404 || /high demand|unavailable|overloaded|not found/i.test(msg)) {
-        continue;
-      }
+      if (r.status !== 401) continue;
       throw new Error(msg);
     } catch (e) {
       const msg = String((e as Error).message ?? e);
       errs.push(`${model}: ${msg}`);
-      if (/timed out|aborted|429|503|high demand|unavailable|overloaded/i.test(msg)) {
-        continue;
-      }
+      if (!/api key not valid|invalid api key/i.test(msg)) continue;
       throw e;
     }
   }
