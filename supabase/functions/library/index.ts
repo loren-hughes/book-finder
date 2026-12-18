@@ -358,6 +358,7 @@ Deno.serve(async (req) => {
           author: b?.authors?.[0],
           format: b?.format,
           cover: b?.jacket?.medium ?? b?.jacket?.small,
+          description: b?.description || undefined,
           available: av ? (av.status === "AVAILABLE" || av.statusType === "AVAILABLE" || (av.availableCopies ?? 0) > 0) : undefined,
           availCopies: av?.availableCopies,
           totalCopies: av?.totalCopies,

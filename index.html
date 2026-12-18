@@ -312,13 +312,23 @@ if(w.cover){load(w.cover,w.isbn?function(){load("https://covers.openlibrary.org/
 if(w.isbn){load("https://covers.openlibrary.org/b/isbn/"+E(w.isbn)+"-M.jpg?default=false",ol);return}
 ol()}
 function htmlText(h){var d=new DOMParser().parseFromString(String(h||"").replace(/<\/p>\s*<p[^>]*>/gi,"\n\n").replace(/<br\s*\/?>/gi,"\n"),"text/html");return (d.body.textContent||"").replace(/[ \t]+/g," ").replace(/\n{3,}/g,"\n\n").trim()}
+function firstLast(a){if(!a)return"";var i=a.indexOf(",");if(i>-1&&a.indexOf(",",i+1)===-1)return(a.slice(i+1)+" "+a.slice(0,i)).trim();return a.trim()}
 function olDesc(w,done){
-fetch("https://openlibrary.org/search.json?limit=1&fields=key&title="+E(w.title)+(w.author?"&author="+E(w.author):"")).then(function(r){return r.json()}).then(function(j){var k=j.docs&&j.docs[0]&&j.docs[0].key;if(!k)throw 0;return fetch("https://openlibrary.org"+k+".json")}).then(function(r){return r.json()}).then(function(d){var t=d.description;if(t&&t.value)t=t.value;done(t?String(t).trim():"")}).catch(function(){done("")})}
+var au=firstLast(w.author);
+fetch("https://openlibrary.org/search.json?limit=1&fields=key&title="+E(w.title)+(au?"&author="+E(au):"")).then(function(r){return r.json()}).then(function(j){var k=j.docs&&j.docs[0]&&j.docs[0].key;if(!k)throw 0;return fetch("https://openlibrary.org"+k+".json")}).then(function(r){return r.json()}).then(function(d){var t=d.description;if(t&&t.value)t=t.value;done(t?String(t).trim():"")}).catch(function(){done("")})}
 function libbyId(w){var fs=(w&&w.formats)||[];for(var i=0;i<fs.length;i++){var m=/overdrive\.com\/media\/(\d+)/.exec(fs[i].url||"");if(m)return m[1]}return ""}
+function thunderDesc(w,done){
+var q=(w.title+" "+firstLast(w.author)).trim();
+fetch("https://thunder.api.overdrive.com/v2/libraries/multcolib/media?query="+E(q)+"&perPage=5&page=1&x-client-id=dewey").then(function(r){return r.json()}).then(function(j){
+var items=j.items||[],t="";
+for(var i=0;i<items.length;i++){if(same(w.title,w.author,items[i].title,items[i].firstCreatorName)){t=htmlText(items[i].fullDescription||items[i].description||"");if(t)break}}
+if(t)done(t);else olDesc(w,done)}).catch(function(){olDesc(w,done)})}
 function fullDesc(w,done){
+var d=w&&w.description?htmlText(w.description):"";
+if(d){done(d);return}
 var id=libbyId(w);
-if(!id){olDesc(w,done);return}
-fetch("https://thunder.api.overdrive.com/v2/media/"+id+"?x-client-id=dewey").then(function(r){return r.json()}).then(function(j){var t=htmlText(j.fullDescription||j.description||"");if(t)done(t);else olDesc(w,done)}).catch(function(){olDesc(w,done)})}
+if(!id){thunderDesc(w,done);return}
+fetch("https://thunder.api.overdrive.com/v2/media/"+id+"?x-client-id=dewey").then(function(r){return r.json()}).then(function(j){var t=htmlText(j.fullDescription||j.description||"");if(t)done(t);else thunderDesc(w,done)}).catch(function(){thunderDesc(w,done)})}
 function link(t,u){var a=el("a","",t);a.href=safeUrl(u);a.target="_blank";a.rel="noopener";return a}
 function priceRow(name,sub,price,url){
 var a=el("a","fmt");a.href=safeUrl(url);a.target="_blank";a.rel="noopener";
@@ -867,7 +877,7 @@ var rr=el("span","rright");rr.style.flexWrap="wrap";rr.style.justifyContent="fle
 var ib=el("button","ibtn","ⓘ");ib.type="button";ib.title="Show description";
 var ds=el("div","desc");ds.hidden=true;
 var dLoaded=false;
-ib.onclick=function(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);if(!ds.hidden&&!dLoaded){dLoaded=true;ds.textContent="Loading…";fullDesc({title:b.title,author:b.author},function(txt){ds.textContent=txt||"No description found."})}};
+ib.onclick=function(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);if(!ds.hidden&&!dLoaded){dLoaded=true;ds.textContent="Loading…";fullDesc({title:b.title,author:b.author,description:b.description},function(txt){ds.textContent=txt||"No description found."})}};
 var rb=el("button","ibtn","✓");rb.type="button";rb.title="Mark as read";
 rb.onclick=function(){markAsRead(b.title,b.author,rb)};
 var ub=el("button","ibtn","×");ub.type="button";ub.title="Remove from Want to Read";
@@ -929,7 +939,7 @@ main.appendChild(t);
 var rr=el("span","rright");rr.style.flexWrap="wrap";rr.style.justifyContent="flex-end";
 var ib=el("button","ibtn","ⓘ");ib.type="button";ib.title="Show description";
 var ds=el("div","desc");ds.hidden=true;var dLoaded=false;
-ib.onclick=function(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);if(!ds.hidden&&!dLoaded){dLoaded=true;ds.textContent="Loading…";fullDesc({title:b.title,author:b.author},function(txt){ds.textContent=txt||"No description found."})}};
+ib.onclick=function(){ds.hidden=!ds.hidden;ib.classList.toggle("on",!ds.hidden);if(!ds.hidden&&!dLoaded){dLoaded=true;ds.textContent="Loading…";fullDesc({title:b.title,author:b.author,description:b.description},function(txt){ds.textContent=txt||"No description found."})}};
 var isDig=/ebook|e-book|eaudio|digital/i.test(b.format||"");
 var fakeFmt={url:"https://multcolib.bibliocommons.com/v2/record/"+b.id};
 var held=libData&&(libData.holds.items||[]).some(function(h){return h.id===b.id||same(b.title,b.author,h.title,h.author)});
