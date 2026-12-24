@@ -973,3 +973,4 @@ test("[goodreads-sequel-volume-bug] merge_import preserves sequels and numbered 
   assert.equal(data2.stats?.read?.merged, 1);
   assert.equal(sbMock.getShelf("read").length, 8);
 });
+

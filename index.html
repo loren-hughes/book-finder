@@ -498,7 +498,7 @@ else if(spotifyOk&&f.id){apiFetch(SPO+"?action=check&id="+E(f.id)+"&url="+E(f.ur
 sb.onclick=function(){saveSpotify(f,sb)};
 sfr.appendChild(sb);sfr.appendChild(badge);srow.appendChild(sa);srow.appendChild(sfr);c.appendChild(srow);return}
 var row2=el("div","fmt");
-var a2=el("a","fl");a2.href=safeUrl(f.url);a2.target="_blank";a.rel="noopener";a2.target="_blank";a2.rel="noopener";a2.appendChild(document.createTextNode(SRC[f.source]||f.source));
+var a2=el("a","fl");a2.href=safeUrl(f.url);a2.target="_blank";a2.rel="noopener";a2.appendChild(document.createTextNode(SRC[f.source]||f.source));
 a2.appendChild(el("small","",d.join(" · ")));
 var fr2=el("span","fr");fr2.style.flexWrap="wrap";fr2.style.justifyContent="flex-end";
 var flb2=el("button","ibtn","For later");flb2.type="button";flb2.title="Save to Multnomah For Later shelf";
