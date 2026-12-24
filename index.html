@@ -498,7 +498,7 @@ else if(spotifyOk&&f.id){apiFetch(SPO+"?action=check&id="+E(f.id)+"&url="+E(f.ur
 sb.onclick=function(){saveSpotify(f,sb)};
 sfr.appendChild(sb);sfr.appendChild(badge);srow.appendChild(sa);srow.appendChild(sfr);c.appendChild(srow);return}
 var row2=el("div","fmt");
-var a2=el("a","fl");a2.href=safeUrl(f.url);a2.target="_blank";a2.rel="noopener";a2.appendChild(document.createTextNode(SRC[f.source]||f.source));
+var a2=el("a","fl");a2.href=safeUrl(f.url);a2.target="_blank";a.rel="noopener";a2.target="_blank";a2.rel="noopener";a2.appendChild(document.createTextNode(SRC[f.source]||f.source));
 a2.appendChild(el("small","",d.join(" · ")));
 var fr2=el("span","fr");fr2.style.flexWrap="wrap";fr2.style.justifyContent="flex-end";
 var flb2=el("button","ibtn","For later");flb2.type="button";flb2.title="Save to Multnomah For Later shelf";
@@ -874,7 +874,6 @@ var k=/audio/i.test(fm)?"Audiobook":"Ebook";
 actBtn=el("button",ls==="borrow_now"?"b borrow_now":"hbtn",ls==="borrow_now"?"Borrow now":"Place hold");
 actBtn.type="button";
 if(ls==="borrow_now"){actBtn.style.background="none";actBtn.style.cursor="pointer"}
-actEl=actBtn;
 actBtn.onclick=function(){digitalAction({title:c.title,author:c.author},{rank:ls},k,actBtn)}}
 cards.push({w:{title:c.title,author:c.author,formats:mcl&&mcl.url?[{url:mcl.url}]:[]},slot:slot,holdBtn:hb});
 var cb=el("button","ibtn","Formats");cb.type="button";cb.title="See all Multnomah, Libby, Spotify & used options";
@@ -1382,7 +1381,7 @@ updateViewOpts();
 if(!$("v-alerts").hidden)renderAlerts();
 if(st)st.textContent=(d.newFinds&&d.newFinds.length)?("Found "+d.newFinds.length+" new alert(s)!"):("Checked "+(d.checkedBooks||0)+" book(s) & "+(d.checkedAuthors||0)+" author(s) — no new changes");
 if(d.newFinds&&d.newFinds.length)showAlertBanner(d.newFinds);
-}).catch(function(e){if(b){b.disabled=false;b.textContent="Check failed: "+e.message}})}
+}).catch(function(e){if(b){b.disabled=false;b.textContent="Check alerts now"}if(!silent&&st)st.textContent="Check failed: "+e.message})}
 function b64uToU8(s){var p="=".repeat((4-s.length%4)%4);var b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));var a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
 function syncPushUI(){
 var eb=$("pushenable"),st=$("pushstat");if(!eb)return;
