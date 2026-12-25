@@ -24,7 +24,7 @@ Book Finder has three deployment/sync targets: Supabase Edge Functions, Ample Co
 ## 3. Ample Computer Frontend (when `index.html` changed)
 - The `ample` CLI is installed at `/Users/lorenhughes/.local/bin/ample` (not visible inside the default terminal sandbox). Run with `BypassSandbox: true`:
   ```bash
-  /Users/lorenhughes/.local/bin/ample deploy "/Users/lorenhughes/Downloads/Claude/Antigravity (AGY)/Book_Search" --name t2bmat2mabcj
+  /Users/lorenhughes/.local/bin/ample deploy "/Users/lorenhughes/Downloads/Claude/Antigravity (AGY)/Book_Search" --name t2bmat2mabcj --runtime static --kind static
   ```
 - Confirm the JSON output reports `"status": "live"` at `https://8jdy5vhpx47w.ample.run`.
 

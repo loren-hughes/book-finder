@@ -81,9 +81,9 @@ Row Level Security (RLS) is enabled on all tables with no public policies; Edge 
 All 8 functions in [`supabase/config.toml`](supabase/config.toml) set `verify_jwt = false` and enforce shared-key authentication via `x-app-key` header (or `?k=` query param / JSON body `k`) against comma-separated `APP_ACCESS_KEY`.
 
 ### 4.1 `search` ([`supabase/functions/search/index.ts`](supabase/functions/search/index.ts))
-- **Query (`?q=...`):** Checks `libby`, `spotify`, `mcl_BK`, `mcl_AB` in parallel (15 min cache in `source_results`).
-- **Typo Recovery:** If no strong match and `exact` is unset, runs `thunderFuzz(q)`, `resolve(q)` (OpenLibrary titles), and `resolveAuthor(q)` (OpenLibrary authors with Levenshtein distance) in parallel and retries `gather()`.
-- **Grouping & Ranking:** Merges formats by `norm(title)|surname(author)`, scores relevance (exact title, same author as exact title, author token match, title phrase/token match, or cross-field title+author token match `< 4` vs. looser description/subject hits and non-exact companion/study guides `>= 4`), excludes Goodreads `read` items (unless `includeRead=1`), slices up to 10 works split into `primary` + `others` (direct) and `related`, attaches OpenLibrary cover/year metadata, and falls back to `usedLinks()` if not borrowable.
+- **Query (`?q=...`):** Checks `libby`, `spotify`, `mcl_BK`, `mcl_AB`, `apple`, `gr_search`, and `ol_search` (OpenLibrary print catalog for used/out-of-print editions not owned by Multnomah) in parallel (15 min cache under `en4:<q>` in `source_results`), preserving full up-to-4,000-character descriptions and extracting BiblioCommons `entities.bibs[].briefInfo` covers, descriptions, years, ISBNs, and subject headings.
+- **Typo Recovery:** If no strong match across library or OpenLibrary results and `exact` is unset, runs `thunderFuzz(q)`, `resolve(q)` (OpenLibrary titles), and `resolveAuthor(q)` (OpenLibrary authors with Levenshtein distance) in parallel and retries `gather()`, skipping no-op self-corrections (`norm(to) === norm(q)`).
+- **Grouping, Noise Filtering & Ranking:** Drops unrelated full-text library matches that lack query anchor tokens in title, subtitle, author, series, or subject headings; merges formats by `norm(title)|surname(author)`; enriches ISBN-backed works with Syndetics `SUMMARY.XML` subtitles and publisher descriptions; scores relevance (`< 4` direct vs. `>= 4` related), excludes Goodreads `read` items (unless `includeRead=1`), and falls back to `usedLinks()` if not borrowable.
 - **Saved Searches:** Supports `?saved=1`, `?action=update`, and `?action=delete` on `saved_items`.
 
 ### 4.2 `library` ([`supabase/functions/library/index.ts`](supabase/functions/library/index.ts))
@@ -119,7 +119,7 @@ sequenceDiagram
 ### 4.3 `ask` & `scan` ([`ask/index.ts`](supabase/functions/ask/index.ts), [`scan/index.ts`](supabase/functions/scan/index.ts))
 - Both call Google Gemini Interactions API (`v1/interactions`, `Api-Revision: 2026-05-20`) with `thinking_level: "low"`, structured JSON output (`response_format: { type: "text", mime_type: "application/json", schema }`), and automatic model fallback (`gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-4-neon` → `gemini-3.6-flash` → `gemini-3.8-flash`) on demand spikes or timeouts.
 - `scan` accepts up to 6 base64 images (JPEG/PNG/WebP/GIF, ≤5 MB each) from client-side canvas downscaling (`max 1400px`, JPEG 0.82) or iOS Shortcut redirect (`redirect=1`).
-- `ask` filters out `exclude` + Goodreads `read`, then checks Libby and Multnomah print availability in parallel.
+- `ask` grounds Gemini with real catalog candidates, filters out `exclude` + Goodreads `read`, strictly verifies every Gemini recommendation against Libby, Multnomah BiblioCommons, Apple Books, and OpenLibrary (discarding unverified/hallucinated titles), and enriches verified items with real cover art and publisher descriptions (including BiblioCommons `briefInfo` and Syndetics `SUMMARY.XML`).
 
 ### 4.4 `recs`, `prices`, `goodreads`, `spotify`
 - **`recs` ([`recs/index.ts`](supabase/functions/recs/index.ts)):** Extracts subjects & authors from weighted seeds via OpenLibrary, filters out children's/generic subjects and excluded books, caches 6h in `source_results`, and checks Libby + Multnomah print.

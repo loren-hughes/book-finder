@@ -2,3 +2,8 @@ goodreads_library_export.csv
 *.csv
 *.md
 supabase
+package.json
+package-lock.json
+node_modules
+tests
+.agents

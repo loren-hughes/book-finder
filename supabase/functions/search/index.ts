@@ -12,11 +12,47 @@ const TTL = 15 * 60 * 1000;
 const UA = "Mozilla/5.0 (compatible; BookFinder/1.0)";
 const E = encodeURIComponent;
 
-type R = { source: string; title: string; author?: string; format?: string; available?: boolean; owned?: boolean; holds?: number; waitDays?: number; url: string; note?: string; rank?: string; cover?: string; description?: string; year?: number; series?: string };
+type R = { source: string; id?: string; title: string; subtitle?: string; author?: string; format?: string; available?: boolean; owned?: boolean; holds?: number; waitDays?: number; url: string; note?: string; rank?: string; cover?: string; description?: string; year?: number; series?: string; isbn?: string; subjects?: string[] };
 
 const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: H });
 
-const clean = (s?: string) => s ? s.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;|&rsquo;/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 500) : undefined;
+const decodeEntities = (s: string) =>
+  s
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&mdash;|&#8212;|&#x2014;/gi, "—")
+    .replace(/&ndash;|&#8211;|&#x2013;/gi, "–")
+    .replace(/&bull;|&#8226;/gi, "•")
+    .replace(/&hellip;|&#8230;/gi, "…")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, n) => { const c = Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ""; })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { const c = parseInt(h, 16); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ""; });
+
+const clean = (s?: string, max = 500) =>
+  s ? decodeEntities(s.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, max) : undefined;
+
+const cleanDesc = (s?: string, max = 4000) => {
+  if (!s) return undefined;
+  const txt = decodeEntities(
+    s
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!txt) return undefined;
+  if (txt.length <= max) return txt;
+  const cut = txt.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max - 60 ? cut.slice(0, sp) : cut).trim() + "…";
+};
 
 async function libby(q: string): Promise<R[]> {
   const u = `https://thunder.api.overdrive.com/v2/libraries/multcolib/media?query=${E(q)}&perPage=16&page=1&x-client-id=dewey`;
@@ -35,7 +71,7 @@ async function libby(q: string): Promise<R[]> {
         waitDays: i.isAvailable ? undefined : i.estimatedWaitDays,
         url: `https://multcolib.overdrive.com/media/${i.id}`,
         cover: i.covers?.cover150Wide?.href ?? i.covers?.cover300Wide?.href,
-        description: clean(i.fullDescription ?? i.description),
+        description: cleanDesc(i.fullDescription ?? i.description),
         year: yr > 1000 ? yr : undefined,
         series,
       };
@@ -67,19 +103,31 @@ async function mcl(q: string, f: string): Promise<R[]> {
     const pick = (r: RegExp) => text.match(r) ?? raw.match(r);
     const a = pick(/availability for (.+?), ([^,]+?), (Available|All copies in use|Unavailable|Not available|Coming soon|On order|In transit|Held for you)/);
     if (!a || /[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF]/.test(a[1])) continue;
-    const lang = bibs[ids[n]]?.briefInfo?.primaryLanguage;
+    const bib = bibs[ids[n]];
+    const bi = bib?.briefInfo;
+    const lang = bi?.primaryLanguage;
     if (lang && lang !== "eng") continue;
     const title = clean(a[1]) ?? a[1];
     const au = raw.match(/searchType=author[^>]*>\s*([^<]+?)\s*</);
+    const author = clean(au?.[1] ?? bi?.authors?.[0]);
     const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*cop(?:y|ies)/i);
-    const av = bibs[ids[n]]?.availability;
+    const av = bib?.availability;
     const available = a[3] === "Available";
     const holds = h ? Number(h[1]) : (typeof av?.heldCopies === "number" ? av.heldCopies : undefined);
     const copies = h ? Number(h[2]) : (typeof av?.totalCopies === "number" ? av.totalCopies : 0);
     const waitDays = !available && copies > 0 && holds != null ? Math.max(7, Math.ceil(((holds + 1) / copies) * 21)) : undefined;
+    const cover = bi?.jacket?.large || bi?.jacket?.medium || bi?.jacket?.small || undefined;
+    const description = cleanDesc(bi?.description);
+    const pubYr = bi?.publicationDate ? Number(String(bi.publicationDate).match(/\d{4}/)?.[0] ?? 0) : 0;
+    const year = pubYr > 1000 ? pubYr : undefined;
+    const isbn = Array.isArray(bi?.isbns) && bi.isbns.length ? String(bi.isbns[0]) : undefined;
+    const subjects = [...(bi?.subjectHeadings ?? []), ...(bi?.compositeSubjectHeadings ?? [])].map((x: any) => String(x)).filter(Boolean);
+    const subtitle = clean(bi?.subtitle);
     items.push({
-      source: "mcl", title, author: au?.[1], format: a[2],
+      source: "mcl", title, subtitle, author, format: a[2],
       owned: true, available, holds, waitDays,
+      cover, description, year, isbn,
+      subjects: subjects.length ? subjects : undefined,
       url: `https://multcolib.bibliocommons.com/v2/record/${ids[n]}`,
     });
   }
@@ -107,7 +155,7 @@ async function spotify(q: string): Promise<R[]> {
     .map((i: any) => ({
       source: "spotify", id: i.id, title: i.name, author: i.authors?.[0]?.name, format: "Audiobook",
       url: i.external_urls?.spotify, note: "Premium inclusion not verified", cover: i.images?.[1]?.url ?? i.images?.[0]?.url,
-      description: clean(i.description),
+      description: cleanDesc(i.description ?? i.html_description),
     }));
 }
 
@@ -141,7 +189,7 @@ async function appleBooks(q: string): Promise<R[]> {
       author: String(i.artistName ?? "").trim(),
       url: i.trackViewUrl || "#",
       cover: i.artworkUrl100 ? String(i.artworkUrl100).replace("100x100bb", "300x300bb") : undefined,
-      description: clean(i.description),
+      description: cleanDesc(i.description),
       note: i.releaseDate ? String(i.releaseDate).slice(0, 10) : undefined,
       year: i.releaseDate ? Number(String(i.releaseDate).slice(0, 4)) : undefined,
     }));
@@ -177,6 +225,59 @@ async function goodreadsSearch(q: string): Promise<R[]> {
     });
   }
   return items;
+}
+
+async function openLibrarySearch(q: string): Promise<R[]> {
+  const res = await fetch(
+    `https://openlibrary.org/search.json?q=${E(q)}&limit=15&fields=key,title,subtitle,author_name,first_publish_year,cover_i,isbn,edition_count,language,subject`,
+    { headers: { "User-Agent": "BookFinder/1.0" }, signal: AbortSignal.timeout(5000) },
+  );
+  if (!res.ok) return [];
+  const j = await res.json();
+  const items: R[] = [];
+  for (const d of j.docs ?? []) {
+    const baseTitle = clean(d?.title);
+    const sub = clean(d?.subtitle);
+    const author = clean(d?.author_name?.[0]);
+    if (!baseTitle || !author || /unknown author|\ball departments\b/i.test(author)) continue;
+    if (Array.isArray(d.language) && d.language.length > 0 && !d.language.some((l: string) => /^eng?$/i.test(String(l)))) continue;
+    const fullTitle = sub && !norm(baseTitle).includes(norm(sub)) ? `${baseTitle}: ${sub}` : baseTitle;
+    if (isLikelyNonEnglish(fullTitle)) continue;
+    const isbn = Array.isArray(d.isbn) && d.isbn.length
+      ? String(d.isbn.find((x: string) => String(x).length === 13) ?? d.isbn[0])
+      : undefined;
+    const cover = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : undefined;
+    const year = typeof d.first_publish_year === "number" && d.first_publish_year > 1000 ? d.first_publish_year : undefined;
+    const subjects = Array.isArray(d.subject) ? d.subject.slice(0, 12).map((x: any) => String(x)) : undefined;
+    items.push({
+      source: "openlibrary",
+      title: fullTitle,
+      subtitle: sub,
+      author,
+      url: d.key ? `https://openlibrary.org${d.key}` : "https://openlibrary.org",
+      cover,
+      year,
+      isbn,
+      subjects,
+    });
+  }
+  return items;
+}
+
+async function syndeticsMeta(isbn?: string): Promise<{ title?: string; description?: string }> {
+  if (!isbn) return {};
+  try {
+    const r = await fetch(`https://secure.syndetics.com/index.aspx?isbn=${E(isbn)}/SUMMARY.XML&client=multp&type=xw12`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!r.ok) return {};
+    const xml = await r.text();
+    const t = clean(xml.match(/<Fld245[^>]*>[\s\S]*?<a>([\s\S]*?)<\/a>/i)?.[1]);
+    const d = cleanDesc(xml.match(/<Fld520[^>]*>[\s\S]*?<a>([\s\S]*?)<\/a>/i)?.[1]);
+    return { title: t || undefined, description: d || undefined };
+  } catch (_) {
+    return {};
+  }
 }
 
 async function cached(qn: string, source: string, fn: () => Promise<R[]>): Promise<R[]> {
@@ -252,7 +353,31 @@ async function thunderFuzz(q: string): Promise<Fix | null> {
   return { title: ok[0].title.split(":")[0].trim(), author: ok[0].author, short: ok[0].query };
 }
 
-const STOP = new Set(["the", "a", "an", "of", "and", "to", "in", "on", "for", "with"]);
+const STOP = new Set(["the", "a", "an", "of", "and", "to", "in", "on", "for", "with", "by", "at", "from", "into", "about", "as", "is", "are"]);
+const GENERIC_WORDS = new Set([
+  "book", "books", "novel", "novels", "story", "stories", "guide", "handbook", "manual",
+  "companion", "introduction", "intro", "basics", "basic", "beginner", "beginners",
+  "complete", "ultimate", "mastering", "master", "art", "craft", "crafts", "crafting",
+  "making", "make", "how", "diy", "creations", "creation", "projects", "project",
+  "ideas", "techniques", "technique", "secrets", "secret", "home", "modern", "easy",
+  "simple", "creative", "practical", "essential", "illustrated", "edition", "volume",
+  "series", "new", "selected", "collected", "poems", "poetry", "history", "life", "world",
+]);
+
+function anchorTokens(toks: string[]): string[] {
+  const nonStop = toks.filter((t) => !STOP.has(t) && t.length >= 2);
+  const base = nonStop.length ? nonStop : toks;
+  const specific = base.filter((t) => !GENERIC_WORDS.has(t));
+  return specific.length ? specific : base;
+}
+
+function tokenMatchesHay(tok: string, hayWords: string[], hayStr: string): boolean {
+  if (hayWords.includes(tok)) return true;
+  if (tok.length >= 4 && hayStr.includes(tok)) return true;
+  const stem = tok.replace(/(ing|ers?|ed|es|s)$/, "");
+  if (stem.length >= 4 && hayWords.some((w) => w === stem || w.startsWith(stem))) return true;
+  return false;
+}
 
 async function resolve(q: string): Promise<Fix | null> {
   const nq = norm(q);
@@ -388,14 +513,18 @@ function usedLinks(title: string, author?: string) {
   ];
 }
 
-async function olMeta(title: string, author?: string): Promise<{ cover?: string; year?: number }> {
+async function olMeta(title: string, author?: string): Promise<{ cover?: string; year?: number; isbn?: string }> {
   try {
-    const u = `https://openlibrary.org/search.json?limit=1&fields=cover_i,first_publish_year&title=${E(title)}${author ? `&author=${E(author)}` : ""}`;
+    const u = `https://openlibrary.org/search.json?limit=1&fields=cover_i,first_publish_year,isbn&title=${E(title)}${author ? `&author=${E(author)}` : ""}`;
     const j = await (await fetch(u, { signal: AbortSignal.timeout(2500) })).json();
     const d = j.docs?.[0];
+    const isbn = Array.isArray(d?.isbn) && d.isbn.length
+      ? String(d.isbn.find((x: string) => String(x).length === 13) ?? d.isbn[0])
+      : undefined;
     return {
       cover: d?.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : undefined,
       year: typeof d?.first_publish_year === "number" ? d.first_publish_year : undefined,
+      isbn,
     };
   } catch (_) { return {}; }
 }
@@ -448,10 +577,12 @@ Deno.serve(async (req) => {
   }
 
   const qn = q.toLowerCase();
+  const cleanIsbn = q.replace(/[-\s]/g, "");
+  const isIsbn = /^(?:97[89])?\d{9}[\dXx]$/.test(cleanIsbn);
   const errors: string[] = [];
   const guard = (p: Promise<R[]>) => p.catch((e) => { errors.push(String(e.message ?? e)); return [] as R[]; });
   const gather = (query: string) => {
-    const n = "en3:" + query.toLowerCase();
+    const n = "en4:" + query.toLowerCase();
     return Promise.all([
       guard(cached(n, "libby", () => libby(query))),
       guard(cached(n, "spotify", () => spotify(query))),
@@ -459,56 +590,111 @@ Deno.serve(async (req) => {
       guard(cached(n, "mcl_AB", () => mcl(query, "AB"))),
       guard(cached(n, "apple", () => appleBooks(query))),
       guard(cached(n, "gr_search", () => goodreadsSearch(query))),
+      guard(cached(n, "ol_search", () => openLibrarySearch(query))),
     ]);
   };
 
   let usedQ = q;
   let corrected: { from: string; to: string; author?: string } | null = null;
-  let [lib, spo, bk, ab, app, gr] = await gather(q);
+  let [lib, spo, bk, ab, app, gr, ol] = await gather(q);
 
   const qt = norm(q).split(" ").filter(Boolean);
-  const strong = (rs: R[]) => rs.some((r) => { const t = norm(r.title), a = norm(r.author); return qt.every((w) => t.includes(w)) || qt.every((w) => a.includes(w)); });
-  if (!strong([...lib, ...bk, ...ab]) && !url.searchParams.get("exact")) {
+  const strongFor = (toks: string[], rs: R[]) =>
+    toks.length > 0 &&
+    rs.some((r) => {
+      const t = norm(r.title), a = norm(r.author);
+      return toks.every((w) => t.includes(w)) || toks.every((w) => a.includes(w));
+    });
+  if (!isIsbn && !strongFor(qt, [...lib, ...bk, ...ab, ...ol]) && !url.searchParams.get("exact")) {
     const [f1, f2, f3] = await Promise.all([thunderFuzz(q), resolve(q), resolveAuthor(q)]);
     for (const g of [f1, f2, f3]) {
       if (!g || corrected) continue;
+      const toLabel = g === f1 ? g.title : g.short;
+      if (!toLabel || norm(toLabel) === norm(q)) continue;
       const combined = g.title === g.author ? g.title : `${g.title} ${g.author}`.trim();
       for (const attempt of [...new Set([g.short, combined, g.title])]) {
-        const [l2, s2, b2, a2, ap2, gr2] = await gather(attempt);
-        if (l2.length || b2.length || a2.length || ap2.length) { [lib, spo, bk, ab, app, gr] = [l2, s2, b2, a2, ap2, gr2]; usedQ = attempt; corrected = { from: q, to: g === f1 ? g.title : g.short, author: g.author }; break; }
+        if (!attempt || norm(attempt) === norm(q)) continue;
+        const [l2, s2, b2, a2, ap2, gr2, ol2] = await gather(attempt);
+        const atoks = norm(toLabel).split(" ").filter(Boolean);
+        if (strongFor(atoks, [...l2, ...b2, ...a2, ...ol2])) {
+          [lib, spo, bk, ab, app, gr, ol] = [l2, s2, b2, a2, ap2, gr2, ol2];
+          usedQ = attempt;
+          corrected = { from: q, to: toLabel, author: g.author };
+          break;
+        }
       }
     }
   }
 
   const qq = norm(usedQ);
   const qq2 = qq.split(" ").filter(Boolean);
+  const anchors = anchorTokens(qq2);
+  const isRelevantLibraryHit = (r: R) => {
+    if (isIsbn || !anchors.length) return true;
+    const hayStr = norm([r.title, r.subtitle, r.author, r.series, ...(r.subjects ?? [])].filter(Boolean).join(" "));
+    if (!hayStr) return false;
+    const hayWords = hayStr.split(" ").filter(Boolean);
+    return anchors.every((tok) => tokenMatchesHay(tok, hayWords, hayStr));
+  };
   const isCompanion = (title: string) =>
     /\b(unofficial|guide|companion|recipes|cookbook|trivia|quiz|workbook|summary|study guide|fan guide|tribute guide|world of|encyclopedia|analysis)\b/i.test(title);
+  const isBlankLogbook = (title: string) =>
+    !/\b(log|journal|notebook|planner)\b/i.test(qq) && /\b(log ?book|logbook)\b/i.test(title);
   const tkey = (s?: string) => norm(s).replace(/^(the|a|an) /, "");
   const coreTitle = (s?: string) => tkey(String(s ?? "").split(":")[0]);
 
   const order: string[] = [];
-  const map = new Map<string, { title: string; author?: string; cover?: string; year?: number; formats: R[] }>();
+  const map = new Map<string, { title: string; author?: string; cover?: string; year?: number; isbn?: string; description?: string; formats: R[] }>();
   const seenCore = new Set<string>();
+  const byCore = new Map<string, string>();
   for (const r of [...lib, ...bk, ...ab]) {
+    if (!isRelevantLibraryHit(r)) continue;
     const author = flip(r.author);
     const key = `${norm(r.title)}|${surname(r.author)}`;
+    const ck = `${coreTitle(r.title)}|${surname(r.author)}`;
     if (!map.has(key)) {
-      map.set(key, { title: r.title, author, formats: [] });
+      map.set(key, { title: r.title, author, cover: r.cover, year: r.year, isbn: r.isbn, description: r.description, formats: [] });
       order.push(key);
-      seenCore.add(`${coreTitle(r.title)}|${surname(r.author)}`);
+      seenCore.add(ck);
+      if (!byCore.has(ck)) byCore.set(ck, key);
+    } else {
+      const exWork = map.get(key)!;
+      if (!exWork.cover && r.cover) exWork.cover = r.cover;
+      if (!exWork.year && r.year) exWork.year = r.year;
+      if (!exWork.isbn && r.isbn) exWork.isbn = r.isbn;
+      if (!exWork.description && r.description) exWork.description = r.description;
     }
     map.get(key)!.formats.push({ ...r, author });
   }
 
-  for (const r of gr) {
-    const aWords = new Set(norm(r.author).split(" "));
-    if (!qq2.length || !qq2.every((t) => aWords.has(t))) continue;
+  for (const r of [...ol, ...gr]) {
+    if (isBlankLogbook(r.title)) continue;
     const ck = `${coreTitle(r.title)}|${surname(r.author)}`;
     const key = `${norm(r.title)}|${surname(r.author)}`;
-    if (seenCore.has(ck) || map.has(key)) continue;
+    if (seenCore.has(ck) || map.has(key)) {
+      const existingKey = map.get(key) ? key : byCore.get(ck);
+      const exWork = existingKey ? map.get(existingKey) : undefined;
+      if (exWork) {
+        if (!exWork.cover && r.cover) exWork.cover = r.cover;
+        if (!exWork.year && r.year) exWork.year = r.year;
+        if (!exWork.isbn && r.isbn) exWork.isbn = r.isbn;
+        if (!exWork.description && r.description) exWork.description = r.description;
+      }
+      continue;
+    }
+    const nMain = norm(String(r.title).split(":")[0]);
+    const nFull = norm(r.title);
+    const aNorm = norm(r.author);
+    const matchesAll = isIsbn || (qq2.length > 0 && qq2.every((t) => nFull.includes(t) || aNorm.includes(t)));
+    if (!matchesAll) continue;
+    if (!isIsbn && anchors.length > 0) {
+      const mainHay = `${nMain} ${aNorm}`.trim();
+      const mainWords = mainHay.split(" ").filter(Boolean);
+      if (!anchors.every((tok) => tokenMatchesHay(tok, mainWords, mainHay))) continue;
+    }
     seenCore.add(ck);
-    map.set(key, { title: r.title, author: r.author, cover: r.cover, year: r.year, formats: [] });
+    byCore.set(ck, key);
+    map.set(key, { title: r.title, author: r.author, cover: r.cover, year: r.year, isbn: r.isbn, description: r.description, formats: [] });
     order.push(key);
   }
 
@@ -525,7 +711,8 @@ Deno.serve(async (req) => {
     });
     if (alreadyInMap) continue;
     seenCore.add(ck);
-    map.set(key, { title: sp.title, author: sp.author, cover: sp.cover, year: sp.year, formats: [sp] });
+    byCore.set(ck, key);
+    map.set(key, { title: sp.title, author: sp.author, cover: sp.cover, year: sp.year, description: sp.description, formats: [sp] });
     order.push(key);
   }
 
@@ -537,17 +724,20 @@ Deno.serve(async (req) => {
       break;
     }
   }
-  const relevance = (w: { title: string; author?: string }) => {
+  const relevance = (w: { title: string; author?: string; formats: R[] }) => {
+    if (isIsbn) return 0;
     const n = norm(w.title), a = norm(w.author);
     const comp = isCompanion(w.title) ? 10 : 0;
+    const hasLib = w.formats.some((f) => f.source === "libby" || f.source === "mcl");
+    const libPenalty = hasLib ? 0 : 0.15;
     const sameAuth = primaryAuthor && surname(w.author) === primaryAuthor;
-    if (n === qq) return (comp ? 2.5 : 0) + (sameAuth ? 0 : 0.5);
-    if (sameAuth) return 1 + comp;
-    if (qq2.length && qq2.every((t) => a.includes(t))) return 2 + comp;
-    if (n.includes(qq)) return 3 + comp;
-    if (qq2.length && qq2.every((t) => n.includes(t))) return 3.2 + comp;
-    if (qq2.length > 1 && qq2.every((t) => n.includes(t) || a.includes(t))) return 3.5 + comp;
-    return 4 + comp;
+    if (n === qq) return (comp ? 2.5 : 0) + (sameAuth ? 0 : 0.5) + libPenalty;
+    if (sameAuth) return 1 + comp + libPenalty;
+    if (qq2.length && qq2.every((t) => a.includes(t))) return 2 + comp + libPenalty;
+    if (n.includes(qq)) return 3 + comp + libPenalty;
+    if (qq2.length && qq2.every((t) => n.includes(t))) return 3.2 + comp + libPenalty;
+    if (qq2.length > 1 && qq2.every((t) => n.includes(t) || a.includes(t))) return 3.5 + comp + libPenalty;
+    return 4 + comp + libPenalty;
   };
   const includeRead = !!url.searchParams.get("includeRead");
   let readList: { title?: string; author?: string }[] = [];
@@ -590,13 +780,25 @@ Deno.serve(async (req) => {
       .sort((a, b) => rank(a) - rank(b) || (a.waitDays ?? 1e9) - (b.waitDays ?? 1e9));
     const borrowable = formats.some((f) => f.rank === "borrow_now");
     const status = borrowable ? "borrow_now" : formats.some((f) => f.rank === "hold") ? "library_hold" : "buy_used";
-    const meta = await olMeta(w.title, w.author);
-    const cover = formats.find((f) => f.cover)?.cover ?? meta.cover ?? w.cover;
-    const years = formats.map((f) => f.year).filter((y): y is number => !!y);
-    const year = meta.year ?? (years.length ? Math.min(...years) : w.year);
+    const formatCover = formats.find((f) => f.cover)?.cover ?? w.cover;
+    const formatIsbn = formats.find((f) => f.isbn)?.isbn ?? w.isbn;
+    const formatYears = formats.map((f) => f.year).filter((y): y is number => !!y);
+    const needOlMeta = !formatCover || (!w.year && !formatYears.length) || !formatIsbn;
+    const meta = needOlMeta ? await olMeta(w.title, w.author) : {};
+    const isbn = formatIsbn ?? meta.isbn;
+    let description = formats.find((f) => f.description)?.description ?? w.description;
+    let title = w.title;
+    if (isbn && (!description || !title.includes(":"))) {
+      const syn = await syndeticsMeta(isbn);
+      if (!description && syn.description) description = syn.description;
+      if (!title.includes(":") && syn.title && norm(syn.title.split(":")[0]) === norm(title)) {
+        title = syn.title;
+      }
+    }
+    const cover = formatCover ?? meta.cover ?? (isbn ? `https://covers.openlibrary.org/b/isbn/${E(isbn)}-M.jpg?default=false` : undefined);
+    const year = meta.year ?? (formatYears.length ? Math.min(...formatYears) : w.year);
     const series = formats.find((f) => f.series)?.series;
-    const description = formats.find((f) => f.description)?.description;
-    return { title: w.title, author: w.author, year, series, cover, description, status, formats, used: borrowable ? null : usedLinks(w.title, w.author), _s: s };
+    return { title, author: w.author, year, series, isbn, cover, description, status, formats, used: borrowable ? null : usedLinks(w.title, w.author), _s: s };
   }));
 
   const direct = works.filter((w) => w._s < 4).map(({ _s, ...w }) => w);

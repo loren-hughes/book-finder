@@ -18,8 +18,8 @@ const surname = (a?: string) => { if (!a) return ""; const s = a.includes(",") ?
 const flip = (a?: string) => (a && a.includes(",") ? a.split(",").slice(1).join(" ").trim() + " " + a.split(",")[0].trim() : (a ?? ""));
 const pretty = (slug: string) => slug.replace(/_/g, " ");
 
-type Cand = { title: string; author: string; year?: number; cover?: string; score: number; why: string[]; editions: number };
-type MclResult = { status: "borrow_now" | "hold" | "none"; format?: string; holds?: number; url?: string };
+type Cand = { title: string; author: string; year?: number; cover?: string; description?: string; isbn?: string; score: number; why: string[]; editions: number };
+type MclResult = { status: "borrow_now" | "hold" | "none"; format?: string; holds?: number; url?: string; cover?: string; description?: string; isbn?: string };
 
 async function ol(u: string) {
   try {
@@ -45,9 +45,11 @@ async function libby(title: string, author: string) {
     }));
     const avail = formats.find((f: any) => f.available);
     const holds = formats.filter((f: any) => f.owned && !f.available).sort((a: any, b: any) => (a.waitDays ?? 1e9) - (b.waitDays ?? 1e9))[0];
+    const withDesc = items.find((i: any) => i.fullDescription || i.description);
     return {
       status: avail ? "borrow_now" : holds ? "hold" : "none", formats,
       best: avail ?? holds, cover: items.find((i: any) => i.covers)?.covers?.cover150Wide?.href,
+      description: withDesc ? String(withDesc.fullDescription ?? withDesc.description).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : undefined,
     };
   } catch (_) { return null; }
 }
@@ -58,13 +60,19 @@ async function mclPrint(title: string, author: string): Promise<MclResult | null
     const r = await fetch(u, { headers: { "User-Agent": UA, Accept: "text/html" }, signal: AbortSignal.timeout(6000) });
     if (!r.ok) return null;
     const html = await r.text();
+    let bibs: Record<string, any> = {};
+    const isoRe = /<script[^>]*data-iso-key="[^"]*"[^>]*>([\s\S]*?)<\/script>/gi;
+    let im: RegExpExecArray | null;
+    while ((im = isoRe.exec(html))) {
+      try { const j = JSON.parse(im[1]); if (j?.entities?.bibs) bibs = j.entities.bibs; } catch (_) { /* ignore */ }
+    }
     const pos = new Map<string, number>();
     const ids: string[] = [];
     const re = /\/v2\/record\/(S\d+C\d+)/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(html))) if (!pos.has(m[1])) { pos.set(m[1], m.index); ids.push(m[1]); }
     const want = tkey(title), sn = surname(author);
-    const matches: { available: boolean; format: string; holds?: number; url: string }[] = [];
+    const matches: { id: string; available: boolean; format: string; holds?: number; url: string }[] = [];
     for (let n = 0; n < Math.min(ids.length, 6); n++) {
       const start = pos.get(ids[n])!;
       const end = n + 1 < ids.length ? pos.get(ids[n + 1])! : html.length;
@@ -77,19 +85,27 @@ async function mclPrint(title: string, author: string): Promise<MclResult | null
       if (!t || !(t.includes(want) || want.includes(t))) continue;
       const au = raw.match(/searchType=author[^>]*>\s*([^<]+?)\s*</);
       if (sn && au?.[1] && !norm(au[1]).includes(sn)) continue;
-      const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*copies/);
+      const h = text.match(/Holds:\s*(\d+)\s*on\s*(\d+)\s*cop(?:y|ies)/i);
       matches.push({
+        id: ids[n],
         available: a[3] === "Available",
         format: a[2],
-        holds: h ? Number(h[1]) : undefined,
+        holds: h ? Number(h[1]) : bibs[ids[n]]?.availability?.heldCopies,
         url: `https://multcolib.bibliocommons.com/v2/record/${ids[n]}`,
       });
     }
     if (!matches.length) return { status: "none" };
-    const avail = matches.find((x) => x.available);
-    if (avail) return { status: "borrow_now", format: avail.format, holds: avail.holds, url: avail.url };
-    const bestHold = matches.sort((a, b) => (a.holds ?? 1e9) - (b.holds ?? 1e9))[0];
-    return { status: "hold", format: bestHold.format, holds: bestHold.holds, url: bestHold.url };
+    const chosen = matches.find((x) => x.available) ?? matches.sort((a, b) => (a.holds ?? 1e9) - (b.holds ?? 1e9))[0];
+    const bi = bibs[chosen.id]?.briefInfo;
+    return {
+      status: chosen.available ? "borrow_now" : "hold",
+      format: chosen.format,
+      holds: chosen.holds,
+      url: chosen.url,
+      cover: bi?.jacket?.large || bi?.jacket?.medium || bi?.jacket?.small || undefined,
+      description: bi?.description ? String(bi.description).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : undefined,
+      isbn: Array.isArray(bi?.isbns) && bi.isbns.length ? String(bi.isbns[0]) : undefined,
+    };
   } catch (_) { return null; }
 }
 
