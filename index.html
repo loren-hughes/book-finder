@@ -628,7 +628,7 @@ var days=30;
 if(wantSuspend){var ans=prompt("Suspend “"+h.title+"” for how many days?","30");if(ans===null)return;days=Math.max(1,Math.min(365,parseInt(ans,10)||30))}
 btn.disabled=true;btn.textContent=wantSuspend?"Pausing…":"Resuming…";
 apiFetch(LIB+"?action=suspendhold&confirm=1&id="+E(h.id)+"&holdsId="+E(h.holdsId)+"&suspend="+(wantSuspend?"1":"0")+"&days="+days).then(function(r){return r.json()}).then(function(d){
-if(d.status>=200&&d.status<300){btn.textContent="Paused ✓":"Resumed ✓";libLoad(true)}
+if(d.status>=200&&d.status<300){btn.textContent=wantSuspend?"Paused ✓":"Resumed ✓";libLoad(true)}
 else{btn.disabled=false;btn.textContent=wantSuspend?"Suspend":"Resume";alert("Couldn’t update hold ("+(d.status||d.error)+"). "+String(d.body||"").slice(0,250))}
 }).catch(function(e){btn.disabled=false;btn.textContent=wantSuspend?"Suspend":"Resume";alert("Couldn’t update hold: "+e.message)})}
 function checkinCheckout(c,btn){
@@ -1386,7 +1386,7 @@ updateViewOpts();
 if(!$("v-alerts").hidden)renderAlerts();
 if(st)st.textContent=(d.newFinds&&d.newFinds.length)?("Found "+d.newFinds.length+" new alert(s)!"):("Checked "+(d.checkedBooks||0)+" book(s) & "+(d.checkedAuthors||0)+" author(s) — no new changes");
 if(d.newFinds&&d.newFinds.length)showAlertBanner(d.newFinds);
-}).catch(function(e){if(b){b.disabled=false;btn.textContent="Check alerts now"}if(!silent&&st)st.textContent="Check failed: "+e.message})}
+}).catch(function(e){if(b){b.disabled=false;b.textContent="Check alerts now"}if(!silent&&st)st.textContent="Check failed: "+e.message})}
 function b64uToU8(s){var p="=".repeat((4-s.length%4)%4);var b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));var a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
 function syncPushUI(){
 var eb=$("pushenable"),st=$("pushstat");if(!eb)return;
